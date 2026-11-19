@@ -1,3 +1,6 @@
+use std::io::{self, Write};
+use rand::seq::IndexedRandom;
+
 use chess::{Board, BoardStatus, ChessMove, Color, File, Game, MoveGen, Piece, Rank, Square};
 
 fn print_board(board: Board) {
@@ -15,20 +18,34 @@ fn print_board(board: Board) {
     }
 }
 
+fn make_random_move(game: &mut Game) {
+    let legal_moves = MoveGen::new_legal(&game.current_position());
+    let Some(&mv) = legal_moves.collect::<Vec<_>>().choose(&mut rand::rng()) else { return };
+    game.make_move(mv);
+}
+
 fn main() {
-    let board = Board::default();
-    let legal_moves = MoveGen::new_legal(&board);
+    let mut game = Game::new();
+    while game.result().is_none() {
+        print_board(game.current_position());
+        io::stdout().flush().unwrap();
 
-    println!("{:?}", legal_moves.len());
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line).unwrap() == 0 {
+            break;
+        }
 
-    let mut result = Board::default();
-    board.make_move(ChessMove::new(Square::E2, Square::E4, None), &mut result);
+        let input = line.trim();
 
-    let legal_moves = MoveGen::new_legal(&result);
-
-    println!("{:?}", legal_moves.len());
-
-    println!("{}", result);
-
-    print_board(result);
+        let parsed = ChessMove::from_san(&game.current_position(), input).or_else(|_| input.parse::<ChessMove>());
+        
+        match parsed {
+            Ok(mv) => match game.make_move(mv) {
+                true => make_random_move(&mut game),
+                false => eprintln!("Illegal move!"),
+            },
+            Err(e) => eprintln!("{e}"),
+        }
+    
+    }
 }
