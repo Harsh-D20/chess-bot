@@ -6,7 +6,7 @@ use rand::seq::IteratorRandom;
 
 use crate::search::minimax;
 
-const DEPTH: u32 = 4;
+pub const DEPTH: u32 = 4;
 
 pub enum Heuristic {
     Random,

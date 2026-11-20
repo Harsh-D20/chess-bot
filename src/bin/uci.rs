@@ -1,5 +1,5 @@
 use chess::{Board, ChessMove};
-use chess_bot::{Heuristic, pick_move};
+use chess_bot::{DEPTH, Heuristic, pick_move};
 use std::{error::Error, io};
 
 const HEURISTIC: chess_bot::Heuristic = Heuristic::Material;
@@ -38,7 +38,11 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 for tok in tokens {
                     match tok.parse::<ChessMove>() {
                         Ok(mv) => {
-                            board = board.make_move_new(mv);
+                            if board.legal(mv) {
+                                board = board.make_move_new(mv);
+                            } else {
+                                eprintln!("ERROR PARSING FEN");
+                            }
                         }
                         Err(e) => {
                             eprintln!("{e}");
@@ -49,10 +53,14 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             }
             Some("go") => {
                 if let (Some(mv), score) = pick_move(&board, HEURISTIC) {
-                    println!("info depth 4 score cp {}", match board.side_to_move() {
-                        chess::Color::White => score,
-                        chess::Color::Black => -score,
-                    });
+                    println!(
+                        "info depth {} score cp {}",
+                        DEPTH,
+                        match board.side_to_move() {
+                            chess::Color::White => score,
+                            chess::Color::Black => -score,
+                        }
+                    );
                     println!("bestmove {mv}");
                 } else {
                     println!("bestmove 0000");
