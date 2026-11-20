@@ -1,6 +1,8 @@
 use chess::{Board, ChessMove};
-use chess_bot::pick_random_move;
+use chess_bot::{Heuristic, pick_move};
 use std::{error::Error, io};
+
+const HEURISTIC: chess_bot::Heuristic = Heuristic::Material;
 
 pub fn main() -> Result<(), Box<dyn Error>> {
     let mut board = Board::default();
@@ -46,7 +48,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             Some("go") => {
-                if let Some(mv) = pick_random_move(&board) {
+                if let Some(mv) = pick_move(&board, HEURISTIC) {
                     println!("bestmove {mv}");
                 } else {
                     println!("bestmove 0000");

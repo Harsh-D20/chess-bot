@@ -1,6 +1,45 @@
+pub mod eval;
+pub mod search;
+
 use chess::{Board, MoveGen};
 use rand::seq::IteratorRandom;
 
-pub fn pick_random_move(board: &Board) -> Option<chess::ChessMove> {
+use crate::search::minimax;
+
+const DEPTH: u32 = 4;
+
+pub enum Heuristic {
+    Random,
+    Material,
+}
+
+pub fn pick_move(board: &Board, heuristic: Heuristic) -> Option<chess::ChessMove> {
+    match heuristic {
+        Heuristic::Random => pick_random_move(board),
+        Heuristic::Material => pick_material_move(board),
+    }
+}
+
+fn pick_material_move(board: &Board) -> Option<chess::ChessMove> {
+    let mut best_move = (
+        None,
+        match board.side_to_move() {
+            chess::Color::White => i32::MIN,
+            chess::Color::Black => i32::MAX,
+        },
+    );
+    for legal_move in MoveGen::new_legal(board) {
+        let move_score = minimax(&board.make_move_new(legal_move), DEPTH - 1);
+        if board.side_to_move() == chess::Color::White && move_score > best_move.1 {
+            best_move = (Some(legal_move), move_score)
+        }
+        if board.side_to_move() == chess::Color::Black && move_score < best_move.1 {
+            best_move = (Some(legal_move), move_score)
+        }
+    }
+    best_move.0
+}
+
+fn pick_random_move(board: &Board) -> Option<chess::ChessMove> {
     MoveGen::new_legal(board).choose(&mut rand::rng())
 }
