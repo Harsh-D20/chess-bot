@@ -1,8 +1,7 @@
 use std::io::{self, Write};
 use chess_bot::{Heuristic::Material, pick_move};
-use rand::seq::IndexedRandom;
 
-use chess::{Board, BoardStatus, ChessMove, Color, File, Game, MoveGen, Piece, Rank, Square};
+use chess::{Board, ChessMove, File, Game, Rank, Square};
 
 fn print_board(board: Board) {
     for rank in (0..chess::NUM_RANKS).rev() {
