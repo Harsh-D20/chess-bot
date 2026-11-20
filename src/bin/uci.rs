@@ -40,7 +40,10 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                             Err(e) => eprintln!("{e}"),
                         }
                     }
-                    _ => eprintln!("Unknown Position"),
+                    _ => {
+                        eprintln!("Unknown Position");
+                        break;
+                    }
                 }
                 // update the board by recreating all the moves done so far in the game
                 for tok in tokens {
@@ -49,7 +52,8 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                             if board.legal(mv) {
                                 board = board.make_move_new(mv);
                             } else {
-                                eprintln!("ERROR PARSING FEN");
+                                eprintln!("Illegal move: {mv}");
+                                break;
                             }
                         }
                         Err(e) => {
