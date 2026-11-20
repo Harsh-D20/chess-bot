@@ -48,7 +48,11 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             Some("go") => {
-                if let Some(mv) = pick_move(&board, HEURISTIC) {
+                if let (Some(mv), score) = pick_move(&board, HEURISTIC) {
+                    println!("info depth 4 score cp {}", match board.side_to_move() {
+                        chess::Color::White => score,
+                        chess::Color::Black => -score,
+                    });
                     println!("bestmove {mv}");
                 } else {
                     println!("bestmove 0000");

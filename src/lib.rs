@@ -13,14 +13,14 @@ pub enum Heuristic {
     Material,
 }
 
-pub fn pick_move(board: &Board, heuristic: Heuristic) -> Option<chess::ChessMove> {
+pub fn pick_move(board: &Board, heuristic: Heuristic) -> (Option<chess::ChessMove>, i32) {
     match heuristic {
-        Heuristic::Random => pick_random_move(board),
+        Heuristic::Random => (pick_random_move(board), 0),
         Heuristic::Material => pick_material_move(board),
     }
 }
 
-fn pick_material_move(board: &Board) -> Option<chess::ChessMove> {
+fn pick_material_move(board: &Board) -> (Option<chess::ChessMove>, i32) {
     let mut best_move = (
         None,
         match board.side_to_move() {
@@ -37,7 +37,7 @@ fn pick_material_move(board: &Board) -> Option<chess::ChessMove> {
             best_move = (Some(legal_move), move_score)
         }
     }
-    best_move.0
+    best_move
 }
 
 fn pick_random_move(board: &Board) -> Option<chess::ChessMove> {
