@@ -6,13 +6,16 @@ use rand::seq::IteratorRandom;
 
 use crate::search::minimax;
 
+// minimax depth
 pub const DEPTH: u32 = 4;
 
+// minimax search scoring function
 pub enum Heuristic {
     Random,
     Material,
 }
 
+/// given a board and heuristic, returns the best move and its score 
 pub fn pick_move(board: &Board, heuristic: Heuristic) -> (Option<chess::ChessMove>, i32) {
     match heuristic {
         Heuristic::Random => (pick_random_move(board), 0),
@@ -20,6 +23,7 @@ pub fn pick_move(board: &Board, heuristic: Heuristic) -> (Option<chess::ChessMov
     }
 }
 
+/// given a board, returns the best move as determined by material difference
 fn pick_material_move(board: &Board) -> (Option<chess::ChessMove>, i32) {
     let mut best_move = (
         None,
@@ -40,6 +44,7 @@ fn pick_material_move(board: &Board) -> (Option<chess::ChessMove>, i32) {
     best_move
 }
 
+/// given a board, returns a random move
 fn pick_random_move(board: &Board) -> Option<chess::ChessMove> {
     MoveGen::new_legal(board).choose(&mut rand::rng())
 }

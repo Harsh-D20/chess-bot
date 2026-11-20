@@ -2,20 +2,25 @@ use chess::{Board, ChessMove};
 use chess_bot::{DEPTH, Heuristic, pick_move};
 use std::{error::Error, io};
 
+// set the heuristic for the engine
 const HEURISTIC: chess_bot::Heuristic = Heuristic::Material;
 
 pub fn main() -> Result<(), Box<dyn Error>> {
     let mut board = Board::default();
 
     for line in io::stdin().lines() {
+        // uci command tokenizer
         let line = line?;
         let mut tokens = line.split_whitespace();
+
+        // uci command parser
         match tokens.next() {
             Some("uci") => {
-                println!("id name ChessBot\nid author Harsh\nuciok")
+                println!("id name ChessBot\nid author Harsh Desai\nuciok")
             }
             Some("isready") => println!("readyok"),
             Some("ucinewgame") => board = Board::default(),
+            // set up the board position as specified
             Some("position") => {
                 match tokens.next() {
                     Some("startpos") => {
@@ -23,11 +28,13 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                         tokens.next();
                     }
                     Some("fen") => {
+                        // read the FEN string
                         let fen = tokens
                             .by_ref()
                             .take_while(|&t| t != "moves")
                             .collect::<Vec<_>>()
                             .join(" ");
+                        // build the board from the FEN
                         match fen.parse::<Board>() {
                             Ok(parsed) => board = parsed,
                             Err(e) => eprintln!("{e}"),
@@ -35,6 +42,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     }
                     _ => eprintln!("Unknown Position"),
                 }
+                // update the board by recreating all the moves done so far in the game
                 for tok in tokens {
                     match tok.parse::<ChessMove>() {
                         Ok(mv) => {
@@ -51,6 +59,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            // calculate the best move in this position
             Some("go") => {
                 if let (Some(mv), score) = pick_move(&board, HEURISTIC) {
                     println!(
@@ -63,6 +72,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     );
                     println!("bestmove {mv}");
                 } else {
+                    // no legal move found
                     println!("bestmove 0000");
                 }
             }

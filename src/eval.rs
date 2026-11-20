@@ -1,5 +1,6 @@
 use chess::{ALL_PIECES, Board, Color, Piece};
 
+/// maps the piece to its value in centipawns
 fn piece_value(piece: Piece) -> i32 {
     match piece {
         Piece::Pawn => 100,
@@ -11,6 +12,12 @@ fn piece_value(piece: Piece) -> i32 {
     }
 }
 
+/// takes a board and computes the advantage from White's POV
+/// 
+/// using material hueristic
+// TODO: Update this function for different heuristics
+// ! Currently any callers will receive a material-weighted score, not a dynamic 
+// ! heuristic score
 pub fn eval_position(board: &Board) -> i32 {
     let mut white_score = 0;
     let mut black_score = 0;
