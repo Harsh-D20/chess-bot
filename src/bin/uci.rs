@@ -1,4 +1,4 @@
-use chess::{Board, ChessMove};
+use chess::{Board, ChessMove, Color};
 use chess_bot::{DEPTH, Heuristic, pick_move};
 use std::{error::Error, io};
 
@@ -65,13 +65,13 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             }
             // calculate the best move in this position
             Some("go") => {
-                if let (Some(mv), score) = pick_move(&board, HEURISTIC) {
+                if let Some((mv, score)) = pick_move(&board, HEURISTIC) {
                     println!(
                         "info depth {} score cp {} pv {}",
                         DEPTH,
                         match board.side_to_move() {
-                            chess::Color::White => score,
-                            chess::Color::Black => -score,
+                            Color::White => score,
+                            Color::Black => -score,
                         },
                         mv
                     );

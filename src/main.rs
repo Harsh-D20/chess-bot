@@ -19,7 +19,7 @@ fn print_board(board: Board) {
 }
 
 fn make_engine_move(game: &mut Game) {
-    let (Some(engine_move), _) = pick_move(&game.current_position(), Material) else { return };
+    let Some((engine_move, _)) = pick_move(&game.current_position(), Material) else { return };
     game.make_move(engine_move);
 }
 
