@@ -42,7 +42,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     }
                     _ => {
                         eprintln!("Unknown Position");
-                        break;
+                        continue;
                     }
                 }
                 // update the board by recreating all the moves done so far in the game
@@ -67,12 +67,13 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             Some("go") => {
                 if let (Some(mv), score) = pick_move(&board, HEURISTIC) {
                     println!(
-                        "info depth {} score cp {}",
+                        "info depth {} score cp {} pv {}",
                         DEPTH,
                         match board.side_to_move() {
                             chess::Color::White => score,
                             chess::Color::Black => -score,
-                        }
+                        },
+                        mv
                     );
                     println!("bestmove {mv}");
                 } else {
