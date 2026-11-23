@@ -1,5 +1,5 @@
+use chess_bot::{DEFAULT_DEPTH, Heuristic::Material, pick_move};
 use std::io::{self, Write};
-use chess_bot::{Heuristic::Material, pick_move};
 
 use chess::{Board, ChessMove, File, Game, Rank, Square};
 
@@ -9,8 +9,7 @@ fn print_board(board: Board) {
             let sq = Square::make_square(Rank::from_index(rank), File::from_index(file));
             if let (Some(piece), Some(color)) = (board.piece_on(sq), board.color_on(sq)) {
                 print!(" {} ", piece.to_string(color));
-            }
-            else {
+            } else {
                 print!(" - ");
             }
         }
@@ -19,7 +18,10 @@ fn print_board(board: Board) {
 }
 
 fn make_engine_move(game: &mut Game) {
-    let Some((engine_move, _)) = pick_move(&game.current_position(), Material) else { return };
+    let Some((engine_move, _)) = pick_move(&game.current_position(), Material, DEFAULT_DEPTH)
+    else {
+        return;
+    };
     game.make_move(engine_move);
 }
 
@@ -36,8 +38,9 @@ fn main() {
 
         let input = line.trim();
 
-        let parsed = ChessMove::from_san(&game.current_position(), input).or_else(|_| input.parse::<ChessMove>());
-        
+        let parsed = ChessMove::from_san(&game.current_position(), input)
+            .or_else(|_| input.parse::<ChessMove>());
+
         match parsed {
             Ok(mv) => match game.make_move(mv) {
                 true => make_engine_move(&mut game),
@@ -45,6 +48,5 @@ fn main() {
             },
             Err(e) => eprintln!("{e}"),
         }
-    
     }
 }

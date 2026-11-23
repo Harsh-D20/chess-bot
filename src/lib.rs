@@ -6,8 +6,8 @@ use rand::seq::IteratorRandom;
 
 use crate::search::minimax;
 
-/// minimax depth
-pub const DEPTH: u32 = 4;
+/// minimax default depth
+pub const DEFAULT_DEPTH: u32 = 4;
 
 /// How the engine chooses its moves
 pub enum Heuristic {
@@ -16,15 +16,15 @@ pub enum Heuristic {
 }
 
 /// given a board and heuristic, returns the best move and its score
-pub fn pick_move(board: &Board, heuristic: Heuristic) -> Option<(ChessMove, i32)> {
+pub fn pick_move(board: &Board, heuristic: Heuristic, depth: u32) -> Option<(ChessMove, i32)> {
     match heuristic {
         Heuristic::Random => pick_random_move(board).map(|mv| (mv, 0)),
-        Heuristic::Material => pick_material_move(board),
+        Heuristic::Material => pick_material_move(board, depth),
     }
 }
 
 /// given a board, returns the best move as determined by material difference
-fn pick_material_move(board: &Board) -> Option<(ChessMove, i32)> {
+fn pick_material_move(board: &Board, depth: u32) -> Option<(ChessMove, i32)> {
     let mut best_move = (
         None,
         match board.side_to_move() {
@@ -33,7 +33,7 @@ fn pick_material_move(board: &Board) -> Option<(ChessMove, i32)> {
         },
     );
     for legal_move in MoveGen::new_legal(board) {
-        let move_score = minimax(&board.make_move_new(legal_move), DEPTH - 1);
+        let move_score = minimax(&board.make_move_new(legal_move), depth.saturating_sub(1));
 
         let is_improved_score = match board.side_to_move() {
             Color::White => move_score > best_move.1,

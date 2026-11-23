@@ -4,9 +4,14 @@ mod common;
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::str::FromStr;
 
-use chess::ChessMove;
+use chess::{Board, ChessMove};
+use chess_bot::{DEFAULT_DEPTH, search::MATE_SCORE};
 use common::play;
+
+/// King and pawn against king: few legal moves, so even the deepest search is quick.
+const ENDGAME: &str = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
 
 /// Runs the engine with `input` on stdin and returns its stdout lines.
 /// Closing stdin ends the engine's input loop, so tests don't need to send `quit`.
@@ -39,18 +44,26 @@ fn bestmove(lines: &[String]) -> &str {
         .unwrap_or_else(|| panic!("no bestmove in {lines:?}"))
 }
 
-/// The `score cp` value in the engine's last `info` line.
-fn score_cp(lines: &[String]) -> i32 {
+/// The value after `key` (such as `depth` or `cp`) in the engine's last `info` line.
+fn info_value<T: FromStr>(lines: &[String], key: &str) -> T {
     let info = lines
         .iter()
         .rev()
         .find(|l| l.starts_with("info"))
         .unwrap_or_else(|| panic!("no info line in {lines:?}"));
     info.split_whitespace()
-        .skip_while(|&t| t != "cp")
+        .skip_while(|&t| t != key)
         .nth(1)
         .and_then(|t| t.parse().ok())
-        .unwrap_or_else(|| panic!("no score cp in {info:?}"))
+        .unwrap_or_else(|| panic!("no {key} value in {info:?}"))
+}
+
+fn score_cp(lines: &[String]) -> i32 {
+    info_value(lines, "cp")
+}
+
+fn reported_depth(lines: &[String]) -> u32 {
+    info_value(lines, "depth")
 }
 
 #[test]
@@ -93,6 +106,50 @@ fn score_is_from_the_side_to_moves_point_of_view() {
     let black_to_move = run_engine(&format!("position fen {white_up_a_queen} b KQkq - 0 1\ngo\n"));
     assert!(score_cp(&white_to_move) > 0, "{white_to_move:?}");
     assert!(score_cp(&black_to_move) < 0, "{black_to_move:?}");
+}
+
+#[test]
+fn go_depth_sets_the_search_depth() {
+    for go in ["go depth 2", "go wtime 1000 btime 1000 depth 2"] {
+        let lines = run_engine(&format!("position fen {ENDGAME}\n{go}\n"));
+        assert_eq!(reported_depth(&lines), 2, "{go}: {lines:?}");
+    }
+}
+
+#[test]
+fn go_depth_changes_how_deep_the_engine_searches() {
+    // White mates in two, on the third ply. Depth 2 can't see it; depth 3 sees it with no
+    // plies left over, so the score is exactly MATE_SCORE, not the default depth's MATE_SCORE + 1.
+    let mate_in_two = "position fen 7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
+    let shallow = run_engine(&format!("{mate_in_two}\ngo depth 2\n"));
+    let deep = run_engine(&format!("{mate_in_two}\ngo depth 3\n"));
+    assert!(score_cp(&shallow) < MATE_SCORE, "{shallow:?}");
+    assert_eq!(score_cp(&deep), MATE_SCORE, "{deep:?}");
+}
+
+#[test]
+fn go_without_a_valid_depth_uses_the_default() {
+    for go in ["go", "go infinite", "go wtime 1000 btime 1000", "go depth", "go depth abc"] {
+        let lines = run_engine(&format!("position fen {ENDGAME}\n{go}\n"));
+        assert_eq!(reported_depth(&lines), DEFAULT_DEPTH, "{go}: {lines:?}");
+    }
+}
+
+#[test]
+fn go_depth_is_capped() {
+    // En Croissant's analysis asks for depth 24, far deeper than the engine can search in time.
+    let lines = run_engine(&format!("position fen {ENDGAME}\ngo depth 24\n"));
+    let depth = reported_depth(&lines);
+    assert!((DEFAULT_DEPTH..24).contains(&depth), "searched to depth {depth}");
+    bestmove(&lines);
+}
+
+#[test]
+fn go_depth_zero_still_returns_a_move() {
+    let lines = run_engine("position startpos\ngo depth 0\n");
+    assert_eq!(reported_depth(&lines), 1, "{lines:?}");
+    let mv: ChessMove = bestmove(&lines).parse().expect("UCI move");
+    assert!(Board::default().legal(mv), "{mv} isn't legal from the start");
 }
 
 #[test]

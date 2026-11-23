@@ -1,9 +1,11 @@
 use chess::{Board, ChessMove, Color};
-use chess_bot::{DEPTH, Heuristic, pick_move};
+use chess_bot::{DEFAULT_DEPTH, Heuristic, pick_move};
 use std::{error::Error, io};
 
 // set the heuristic for the engine
 const HEURISTIC: chess_bot::Heuristic = Heuristic::Material;
+
+const MAX_DEPTH: u32 = 5;
 
 pub fn main() -> Result<(), Box<dyn Error>> {
     let mut board = Board::default();
@@ -65,10 +67,15 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             }
             // calculate the best move in this position
             Some("go") => {
-                if let Some((mv, score)) = pick_move(&board, HEURISTIC) {
+                let requested = tokens
+                    .skip_while(|&t| t != "depth")
+                    .nth(1)
+                    .and_then(|t| t.parse().ok());
+                let depth = requested.unwrap_or(DEFAULT_DEPTH).clamp(1, MAX_DEPTH);
+                if let Some((mv, score)) = pick_move(&board, HEURISTIC, depth) {
                     println!(
                         "info depth {} score cp {} pv {}",
-                        DEPTH,
+                        depth,
                         match board.side_to_move() {
                             Color::White => score,
                             Color::Black => -score,
