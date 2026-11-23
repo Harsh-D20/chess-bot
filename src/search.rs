@@ -8,13 +8,13 @@ use chess::{
 use crate::eval::eval_position;
 
 // define mate as +/- 100,000 for now
-// TODO: update to M notation 
+// TODO: update to M notation
 pub const MATE_SCORE: i32 = 100_000;
 
-/// Scores 'board' by DFS with 'depth' in centipawns from White's POV. 
-/// 
+/// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
+///
 /// Checkmate scores +/- (score + remaining depth) to prioritize faster checkmates.
-pub fn minimax(board: &Board, depth: u32) -> i32 {
+pub fn minimax(board: &Board, depth: u32, mut alpha: i32, mut beta: i32) -> i32 {
     match board.status() {
         Ongoing => {
             if depth == 0 {
@@ -24,14 +24,26 @@ pub fn minimax(board: &Board, depth: u32) -> i32 {
             if board.side_to_move() == White {
                 let mut score = i32::MIN;
                 for legal_move in MoveGen::new_legal(board) {
-                    score = score.max(minimax(&board.make_move_new(legal_move), depth - 1));
+                    let pos_eval =
+                        minimax(&board.make_move_new(legal_move), depth - 1, alpha, beta);
+                    score = score.max(pos_eval);
+                    alpha = alpha.max(pos_eval);
+                    if beta <= alpha {
+                        break;
+                    }
                 }
                 score
             } else {
                 // BLACK is minimizing player
                 let mut score = i32::MAX;
                 for legal_move in MoveGen::new_legal(board) {
-                    score = score.min(minimax(&board.make_move_new(legal_move), depth - 1));
+                    let pos_eval =
+                        minimax(&board.make_move_new(legal_move), depth - 1, alpha, beta);
+                    score = score.min(pos_eval);
+                    beta = beta.min(pos_eval);
+                    if beta <= alpha {
+                        break;
+                    }
                 }
                 score
             }
@@ -55,9 +67,14 @@ mod tests {
 
     /// Plays UCI moves from the starting position.
     fn play(moves: &[&str]) -> Board {
-        moves
-            .iter()
-            .fold(Board::default(), |b, mv| b.make_move_new(mv.parse().expect("valid UCI move")))
+        moves.iter().fold(Board::default(), |b, mv| {
+            b.make_move_new(mv.parse().expect("valid UCI move"))
+        })
+    }
+
+    /// Searches with the full window, which gives the exact score.
+    fn search(b: &Board, depth: u32) -> i32 {
+        minimax(b, depth, i32::MIN, i32::MAX)
     }
 
     /// White mates with Ra8, the only mating move.
@@ -75,7 +92,7 @@ mod tests {
             board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1"),
         ];
         for b in positions {
-            assert_eq!(minimax(&b, 0), eval_position(&b), "{b}");
+            assert_eq!(search(&b, 0), eval_position(&b), "{b}");
         }
     }
 
@@ -84,8 +101,8 @@ mod tests {
         let white_mated = play(&["f2f3", "e7e5", "g2g4", "d8h4"]);
         let black_mated = play(&["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"]);
         for depth in 0..=3 {
-            assert_eq!(minimax(&white_mated, depth), -(MATE_SCORE + depth as i32));
-            assert_eq!(minimax(&black_mated, depth), MATE_SCORE + depth as i32);
+            assert_eq!(search(&white_mated, depth), -(MATE_SCORE + depth as i32));
+            assert_eq!(search(&black_mated, depth), MATE_SCORE + depth as i32);
         }
     }
 
@@ -94,20 +111,20 @@ mod tests {
         let b = board(STALEMATE);
         assert_eq!(b.status(), Stalemate);
         for depth in 0..=3 {
-            assert_eq!(minimax(&b, depth), 0, "depth {depth}");
+            assert_eq!(search(&b, depth), 0, "depth {depth}");
         }
     }
 
     #[test]
     fn mate_on_the_last_ply_is_seen() {
         // The mate lands at depth 0, so the status must be checked before the depth cutoff.
-        assert_eq!(minimax(&board(MATE_IN_ONE), 1), MATE_SCORE);
+        assert_eq!(search(&board(MATE_IN_ONE), 1), MATE_SCORE);
     }
 
     #[test]
     fn faster_mates_score_higher() {
-        let mate_in_one = minimax(&board(MATE_IN_ONE), 3);
-        let mate_in_two = minimax(&board(MATE_IN_TWO), 3);
+        let mate_in_one = search(&board(MATE_IN_ONE), 3);
+        let mate_in_two = search(&board(MATE_IN_TWO), 3);
         assert_eq!(mate_in_one, MATE_SCORE + 2);
         assert_eq!(mate_in_two, MATE_SCORE);
     }
@@ -116,7 +133,7 @@ mod tests {
     fn sees_a_free_queen_and_the_recapture() {
         // White's c3 pawn takes the queen on d4, then Black's e5 pawn takes back.
         let b = board("rnb1kbnr/pppp1ppp/8/4p3/3q4/2P5/PP1PPPPP/RNBQKBNR w KQkq - 0 1");
-        assert_eq!(minimax(&b, 1), 900);
-        assert_eq!(minimax(&b, 2), 800);
+        assert_eq!(search(&b, 1), 900);
+        assert_eq!(search(&b, 2), 800);
     }
 }

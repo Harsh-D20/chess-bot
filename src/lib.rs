@@ -33,7 +33,7 @@ fn pick_material_move(board: &Board, depth: u32) -> Option<(ChessMove, i32)> {
         },
     );
     for legal_move in MoveGen::new_legal(board) {
-        let move_score = minimax(&board.make_move_new(legal_move), depth.saturating_sub(1));
+        let move_score = minimax(&board.make_move_new(legal_move), depth.saturating_sub(1), i32::MIN, i32::MAX);
 
         let is_improved_score = match board.side_to_move() {
             Color::White => move_score > best_move.1,

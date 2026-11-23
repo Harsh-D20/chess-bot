@@ -3,11 +3,8 @@
 mod common;
 
 use chess::{Board, BoardStatus, ChessMove, Color, MoveGen, Square};
-use chess_bot::{
-    Heuristic, pick_move,
-    search::{MATE_SCORE, minimax},
-};
-use common::{board, mirror, play, random_positions};
+use chess_bot::{Heuristic, pick_move, search::MATE_SCORE};
+use common::{board, mirror, play, random_positions, reference_search};
 
 /// Deep enough for every test position below, and still fast in a debug build.
 const DEPTH: u32 = 3;
@@ -125,13 +122,15 @@ fn random_heuristic_plays_legal_moves() {
     }
 }
 
+/// Compares the root search with the plain reference search, so it stays valid if
+/// `pick_move` starts passing alpha-beta bounds between root moves.
 #[test]
 fn returns_a_best_move_and_its_score() {
     for b in ongoing_positions(10, 6) {
         for depth in 1..=DEPTH {
             let (mv, score) = best_move(&b, depth);
             let scores: Vec<(ChessMove, i32)> = MoveGen::new_legal(&b)
-                .map(|m| (m, minimax(&b.make_move_new(m), depth - 1)))
+                .map(|m| (m, reference_search(&b.make_move_new(m), depth - 1)))
                 .collect();
             let all = scores.iter().map(|&(_, s)| s);
             let best = match b.side_to_move() {

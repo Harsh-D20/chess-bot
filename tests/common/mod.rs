@@ -3,8 +3,34 @@
 // Each test file uses a different subset of these helpers.
 #![allow(dead_code)]
 
-use chess::{Board, MoveGen};
+use chess::{Board, BoardStatus, Color, MoveGen};
+use chess_bot::{eval::eval_position, search::MATE_SCORE};
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IteratorRandom};
+
+/// Plain minimax with no pruning, scored from White's point of view like `search::minimax`.
+/// It's written as negamax, differently from the engine on purpose, so the two are unlikely
+/// to share a bug. Every search the engine does must agree with it.
+pub fn reference_search(board: &Board, depth: u32) -> i32 {
+    sign(board) * negamax(board, depth)
+}
+
+/// Scores from the side to move's point of view.
+fn negamax(board: &Board, depth: u32) -> i32 {
+    match board.status() {
+        BoardStatus::Checkmate => -(MATE_SCORE + depth as i32),
+        BoardStatus::Stalemate => 0,
+        BoardStatus::Ongoing if depth == 0 => sign(board) * eval_position(board),
+        BoardStatus::Ongoing => MoveGen::new_legal(board)
+            .map(|mv| -negamax(&board.make_move_new(mv), depth - 1))
+            .max()
+            .expect("an ongoing position has a legal move"),
+    }
+}
+
+/// +1 when White is to move, -1 when Black is.
+fn sign(board: &Board) -> i32 {
+    if board.side_to_move() == Color::White { 1 } else { -1 }
+}
 
 pub fn board(fen: &str) -> Board {
     fen.parse().expect("valid FEN")

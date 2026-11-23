@@ -1,42 +1,65 @@
-//! Checks `minimax` against an independent reference search, and checks that
-//! evaluation and search treat both colors the same.
-//!
-//! When alpha-beta is added, it must give the same scores as `minimax` on these positions.
+//! Checks the alpha-beta search against the plain reference search, checks how it behaves
+//! with narrow windows, and checks that evaluation and search treat both colors the same.
 
 mod common;
 
-use chess::{Board, BoardStatus, Color, MoveGen};
-use chess_bot::{
-    eval::eval_position,
-    search::{MATE_SCORE, minimax},
-};
-use common::{mirror, random_positions};
+use chess::Board;
+use chess_bot::{eval::eval_position, search::minimax};
+use common::{mirror, random_positions, reference_search};
 
-/// Plain negamax, scoring from the side to move's point of view. It's written
-/// differently from `minimax` on purpose, so the two are unlikely to share a bug.
-fn reference_negamax(board: &Board, depth: u32) -> i32 {
-    match board.status() {
-        BoardStatus::Checkmate => -(MATE_SCORE + depth as i32),
-        BoardStatus::Stalemate => 0,
-        BoardStatus::Ongoing if depth == 0 => sign(board) * eval_position(board),
-        BoardStatus::Ongoing => MoveGen::new_legal(board)
-            .map(|mv| -reference_negamax(&board.make_move_new(mv), depth - 1))
-            .max()
-            .expect("an ongoing position has a legal move"),
-    }
-}
-
-/// +1 when White is to move, -1 when Black is.
-fn sign(board: &Board) -> i32 {
-    if board.side_to_move() == Color::White { 1 } else { -1 }
+/// `minimax` with the full window, which must give the exact score.
+fn full_search(b: &Board, depth: u32) -> i32 {
+    minimax(b, depth, i32::MIN, i32::MAX)
 }
 
 #[test]
-fn minimax_matches_the_reference_search() {
+fn alpha_beta_matches_the_reference_search() {
     for b in random_positions(150, 1) {
         for depth in 0..=2 {
-            let expected = sign(&b) * reference_negamax(&b, depth);
-            assert_eq!(minimax(&b, depth), expected, "depth {depth}, position {b}");
+            assert_eq!(full_search(&b, depth), reference_search(&b, depth), "depth {depth}, position {b}");
+        }
+    }
+}
+
+#[test]
+fn alpha_beta_matches_the_reference_search_deeper() {
+    // From depth 3 on, the bounds are passed through more than one level, where swapping
+    // alpha and beta or updating the wrong one would show up. Depth 4 would take about 30s
+    // in a debug build, because the reference search doesn't prune.
+    for b in random_positions(40, 10) {
+        assert_eq!(full_search(&b, 3), reference_search(&b, 3), "{b}");
+    }
+}
+
+/// With a narrower window `(alpha, beta)`, alpha-beta only promises an exact score when the
+/// score lies strictly inside it. Outside, it returns a bound on the same side of the window:
+/// - exact <= alpha ("fails low"): exact <= result <= alpha
+/// - exact >= beta ("fails high"): beta <= result <= exact
+///
+/// Searching the root with a window, as `pick_move` can do, depends on this.
+#[test]
+fn narrow_windows_give_the_exact_score_or_a_bound() {
+    for b in random_positions(60, 9) {
+        for depth in 1..=3 {
+            let exact = full_search(&b, depth);
+            let windows = [
+                (exact - 1, exact + 1),
+                (exact - 100, exact - 1),
+                (exact - 100, exact),
+                (exact, exact + 100),
+                (exact + 1, exact + 100),
+            ];
+            for (alpha, beta) in windows {
+                let result = minimax(&b, depth, alpha, beta);
+                let context = format!("window ({alpha}, {beta}), exact {exact}, got {result}, depth {depth}, position {b}");
+                if exact <= alpha {
+                    assert!(exact <= result && result <= alpha, "fail low: {context}");
+                } else if exact >= beta {
+                    assert!(beta <= result && result <= exact, "fail high: {context}");
+                } else {
+                    assert_eq!(result, exact, "{context}");
+                }
+            }
         }
     }
 }
@@ -56,8 +79,10 @@ fn evaluation_treats_both_colors_the_same() {
 }
 
 #[test]
-fn minimax_treats_both_colors_the_same() {
+fn alpha_beta_treats_both_colors_the_same() {
     for b in random_positions(100, 4) {
-        assert_eq!(minimax(&mirror(&b), 2), -minimax(&b, 2), "{b}");
+        for depth in 1..=3 {
+            assert_eq!(full_search(&mirror(&b), depth), -full_search(&b, depth), "depth {depth}, position {b}");
+        }
     }
 }
