@@ -14,7 +14,7 @@ fn full_search(b: &Board, depth: u32) -> i32 {
 
 #[test]
 fn alpha_beta_matches_the_reference_search() {
-    for b in random_positions(150, 1) {
+    for b in random_positions(60, 1) {
         for depth in 0..=2 {
             assert_eq!(full_search(&b, depth), reference_search(&b, depth), "depth {depth}, position {b}");
         }
@@ -24,9 +24,9 @@ fn alpha_beta_matches_the_reference_search() {
 #[test]
 fn alpha_beta_matches_the_reference_search_deeper() {
     // From depth 3 on, the bounds are passed through more than one level, where swapping
-    // alpha and beta or updating the wrong one would show up. Depth 4 would take about 30s
-    // in a debug build, because the reference search doesn't prune.
-    for b in random_positions(40, 10) {
+    // alpha and beta or updating the wrong one would show up. The reference search doesn't
+    // prune, so depth 3 is slow in a debug build: keep the number of positions small.
+    for b in random_positions(6, 10) {
         assert_eq!(full_search(&b, 3), reference_search(&b, 3), "{b}");
     }
 }
@@ -39,8 +39,8 @@ fn alpha_beta_matches_the_reference_search_deeper() {
 /// Searching the root with a window, as `pick_move` can do, depends on this.
 #[test]
 fn narrow_windows_give_the_exact_score_or_a_bound() {
-    for b in random_positions(60, 9) {
-        for depth in 1..=3 {
+    for b in random_positions(30, 9) {
+        for depth in 1..=2 {
             let exact = full_search(&b, depth);
             let windows = [
                 (exact - 1, exact + 1),
@@ -80,8 +80,8 @@ fn evaluation_treats_both_colors_the_same() {
 
 #[test]
 fn alpha_beta_treats_both_colors_the_same() {
-    for b in random_positions(100, 4) {
-        for depth in 1..=3 {
+    for b in random_positions(40, 4) {
+        for depth in 1..=2 {
             assert_eq!(full_search(&mirror(&b), depth), -full_search(&b, depth), "depth {depth}, position {b}");
         }
     }

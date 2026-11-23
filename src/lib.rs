@@ -1,18 +1,30 @@
 pub mod eval;
 pub mod search;
 
-use chess::{Board, ChessMove, Color, MoveGen};
+use chess::{Board, ChessMove, Color, MoveGen, Piece};
 use rand::seq::IteratorRandom;
 
 use crate::search::minimax;
 
 /// minimax default depth
-pub const DEFAULT_DEPTH: u32 = 4;
+pub const DEFAULT_DEPTH: u32 = 5;
 
 /// How the engine chooses its moves
 pub enum Heuristic {
     Random,
     Material,
+}
+
+/// maps the piece to its value in centipawns
+fn piece_value(piece: Piece) -> i32 {
+    match piece {
+        Piece::Pawn => 100,
+        Piece::Knight => 300,
+        Piece::Bishop => 300,
+        Piece::Rook => 500,
+        Piece::Queen => 900,
+        Piece::King => 0,
+    }
 }
 
 /// given a board and heuristic, returns the best move and its score

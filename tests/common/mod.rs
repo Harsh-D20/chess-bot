@@ -3,13 +3,13 @@
 // Each test file uses a different subset of these helpers.
 #![allow(dead_code)]
 
-use chess::{Board, BoardStatus, Color, MoveGen};
+use chess::{Board, BoardStatus, ChessMove, Color, MoveGen};
 use chess_bot::{eval::eval_position, search::MATE_SCORE};
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IteratorRandom};
 
-/// Plain minimax with no pruning, scored from White's point of view like `search::minimax`.
-/// It's written as negamax, differently from the engine on purpose, so the two are unlikely
-/// to share a bug. Every search the engine does must agree with it.
+/// Minimax with no pruning, then a quiescence search at the leaves, scored from White's point
+/// of view like `search::minimax`. It's written as negamax, differently from the engine on
+/// purpose, so the two are unlikely to share a bug. Every search the engine does must agree with it.
 pub fn reference_search(board: &Board, depth: u32) -> i32 {
     sign(board) * negamax(board, depth)
 }
@@ -19,13 +19,50 @@ fn negamax(board: &Board, depth: u32) -> i32 {
     match board.status() {
         BoardStatus::Checkmate => -(MATE_SCORE + depth as i32),
         BoardStatus::Stalemate => 0,
-        BoardStatus::Ongoing if depth == 0 => sign(board) * eval_position(board),
+        BoardStatus::Ongoing if depth == 0 => quiesce(board, -i32::MAX, i32::MAX),
         BoardStatus::Ongoing => MoveGen::new_legal(board)
             .map(|mv| -negamax(&board.make_move_new(mv), depth - 1))
             .max()
             .expect("an ongoing position has a legal move"),
     }
 }
+
+/// Searches captures only, from the side to move's point of view. The side to move can also
+/// stop capturing and keep the current material ("stand pat"). Captures are moves onto an enemy
+/// piece, so en passant isn't one, matching the engine.
+///
+/// Unlike the main search, this prunes: trying every capture sequence can take tens of millions
+/// of positions. The bounds are `-i32::MAX..i32::MAX`, not `i32::MIN`, because negating
+/// `i32::MIN` overflows.
+fn quiesce(board: &Board, mut alpha: i32, beta: i32) -> i32 {
+    let stand_pat = sign(board) * eval_position(board);
+    if stand_pat >= beta {
+        return stand_pat;
+    }
+    alpha = alpha.max(stand_pat);
+    let mut best = stand_pat;
+    let mut captures = MoveGen::new_legal(board);
+    captures.set_iterator_mask(*board.color_combined(!board.side_to_move()));
+    let mut captures: Vec<ChessMove> = captures.collect();
+    // Most valuable victim first, then least valuable attacker. This is only for speed: with
+    // the full window the result doesn't depend on the order, but without it some test
+    // positions take tens of millions of quiescence positions.
+    let value = |sq| board.piece_on(sq).map_or(0, |p| ORDER_VALUES[p.to_index()]);
+    captures.sort_by_key(|mv| (-value(mv.get_dest()), value(mv.get_source())));
+    for mv in captures {
+        let score = -quiesce(&board.make_move_new(mv), -beta, -alpha);
+        best = best.max(score);
+        alpha = alpha.max(score);
+        if alpha >= beta {
+            break;
+        }
+    }
+    best
+}
+
+/// Rough piece values for ordering captures, indexed by `Piece::to_index`
+/// (pawn, knight, bishop, rook, queen, king).
+const ORDER_VALUES: [i32; 6] = [1, 3, 3, 5, 9, 100];
 
 /// +1 when White is to move, -1 when Black is.
 fn sign(board: &Board) -> i32 {

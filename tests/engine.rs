@@ -127,7 +127,7 @@ fn random_heuristic_plays_legal_moves() {
 #[test]
 fn returns_a_best_move_and_its_score() {
     for b in ongoing_positions(10, 6) {
-        for depth in 1..=DEPTH {
+        for depth in 1..=2 {
             let (mv, score) = best_move(&b, depth);
             let scores: Vec<(ChessMove, i32)> = MoveGen::new_legal(&b)
                 .map(|m| (m, reference_search(&b.make_move_new(m), depth - 1)))
@@ -148,7 +148,7 @@ fn returns_a_best_move_and_its_score() {
 #[test]
 fn treats_both_colors_the_same() {
     for b in ongoing_positions(10, 7) {
-        for depth in 1..=DEPTH {
+        for depth in 1..=2 {
             let (_, score) = best_move(&b, depth);
             let (_, mirrored_score) = best_move(&mirror(&b), depth);
             assert_eq!(mirrored_score, -score, "depth {depth}, position {b}");

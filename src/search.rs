@@ -6,6 +6,7 @@ use chess::{
 };
 
 use crate::eval::eval_position;
+use crate::piece_value;
 
 // define mate as +/- 100,000 for now
 // TODO: update to M notation
@@ -18,7 +19,7 @@ pub fn minimax(board: &Board, depth: u32, mut alpha: i32, mut beta: i32) -> i32 
     match board.status() {
         Ongoing => {
             if depth == 0 {
-                return eval_position(board);
+                return quiescence_search(board, alpha, beta);
             }
             // WHITE is maximizing player
             if board.side_to_move() == White {
@@ -57,6 +58,49 @@ pub fn minimax(board: &Board, depth: u32, mut alpha: i32, mut beta: i32) -> i32 
     }
 }
 
+fn quiescence_search(board: &Board, mut alpha: i32, mut beta: i32) -> i32 {
+    let mut best_eval = eval_position(board);
+    if board.side_to_move() == White {
+        if best_eval >= beta {
+            return best_eval;
+        } else {
+            alpha = alpha.max(best_eval);
+        }
+    } else {
+        if best_eval <= alpha {
+            return best_eval;
+        } else {
+            beta = beta.min(best_eval);
+        }
+    }
+    let mut capture_moves: Vec<chess::ChessMove> = MoveGen::new_legal(board)
+        .filter(|mv| board.piece_on(mv.get_dest()).is_some())
+        .collect();
+    capture_moves.sort_by_key(|mv| {
+        (
+            -piece_value(board.piece_on(mv.get_dest()).unwrap()),
+            piece_value(board.piece_on(mv.get_source()).unwrap()),
+        )
+    });
+    for mv in capture_moves {
+        let eval = quiescence_search(&board.make_move_new(mv), alpha, beta);
+        if board.side_to_move() == White {
+            best_eval = best_eval.max(eval);
+            alpha = alpha.max(eval);
+            if beta <= alpha {
+                return best_eval;
+            }
+        } else {
+            best_eval = best_eval.min(eval);
+            beta = beta.min(eval);
+            if beta <= alpha {
+                return best_eval;
+            }
+        }
+    }
+    best_eval
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,7 +129,8 @@ mod tests {
     const STALEMATE: &str = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
 
     #[test]
-    fn depth_zero_is_the_static_evaluation() {
+    fn depth_zero_in_a_quiet_position_is_the_static_evaluation() {
+        // None of these positions has a capture, so quiescence has nothing to search.
         let positions = [
             Board::default(),
             board(MATE_IN_ONE),
@@ -130,10 +175,46 @@ mod tests {
     }
 
     #[test]
-    fn sees_a_free_queen_and_the_recapture() {
-        // White's c3 pawn takes the queen on d4, then Black's e5 pawn takes back.
+    fn sees_the_recapture_at_every_depth() {
+        // White's c3 pawn takes the queen on d4, then Black's e5 pawn takes back. Without
+        // quiescence, depth 1 would stop after cxd4 and score 900.
         let b = board("rnb1kbnr/pppp1ppp/8/4p3/3q4/2P5/PP1PPPPP/RNBQKBNR w KQkq - 0 1");
-        assert_eq!(search(&b, 1), 900);
-        assert_eq!(search(&b, 2), 800);
+        for depth in 0..=2 {
+            assert_eq!(search(&b, depth), 800, "depth {depth}");
+        }
+    }
+
+    #[test]
+    fn quiescence_takes_a_free_piece() {
+        // The rook takes an undefended knight: material goes from 200 to 500 in the mover's favor.
+        assert_eq!(search(&board("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1"), 0), 500);
+        assert_eq!(search(&board("3rk3/8/8/8/3N4/8/8/4K3 b - - 0 1"), 0), -500);
+    }
+
+    #[test]
+    fn quiescence_stands_pat_rather_than_lose_material() {
+        // Qxd5 wins a pawn but loses the queen to exd5, so the side to move doesn't capture.
+        let white_to_move = board("4k3/8/4p3/3p4/8/8/8/3QK3 w - - 0 1");
+        let black_to_move = board("3qk3/8/8/8/3P4/4P3/8/4K3 b - - 0 1");
+        assert_eq!(search(&white_to_move, 0), 700);
+        assert_eq!(search(&black_to_move, 0), -700);
+    }
+
+    #[test]
+    fn quiescence_plays_out_an_exchange() {
+        // Nxd5 exd5 Rxd5 wins a pawn. Starting with Rxd5 would lose the exchange instead.
+        let b = board("6k1/8/4p3/3n4/8/2N5/8/3R2K1 w - - 0 1");
+        assert_eq!(eval_position(&b), 400);
+        assert_eq!(search(&b, 0), 500);
+    }
+
+    #[test]
+    fn pawn_grabs_at_the_horizon_are_answered() {
+        // Without quiescence, these scores swung between +100 and -100 from depth 4 on, because
+        // whoever moved last grabbed a defended pawn (like Bxf7) before the recapture was searched.
+        let after_e4 = play(&["e2e4"]);
+        for depth in 1..=4 {
+            assert_eq!(search(&after_e4, depth), 0, "depth {depth}");
+        }
     }
 }

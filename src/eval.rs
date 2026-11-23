@@ -1,16 +1,6 @@
-use chess::{ALL_PIECES, Board, Color, Piece};
+use chess::{ALL_PIECES, Board, Color};
 
-/// maps the piece to its value in centipawns
-fn piece_value(piece: Piece) -> i32 {
-    match piece {
-        Piece::Pawn => 100,
-        Piece::Knight => 300,
-        Piece::Bishop => 300,
-        Piece::Rook => 500,
-        Piece::Queen => 900,
-        Piece::King => 0,
-    }
-}
+use crate::piece_value;
 
 /// takes a board and computes the advantage from White's POV
 /// 
