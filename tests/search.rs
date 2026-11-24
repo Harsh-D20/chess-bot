@@ -7,13 +7,26 @@ mod common;
 use chess::Board;
 use chess_bot::{
     eval::Evaluation,
-    search::{MATE_THRESHOLD, minimax},
+    search::{MATE_THRESHOLD, SearchQuery, minimax},
 };
 use common::{EVALUATIONS, mirror, name, random_positions, reference_search};
 
 /// `minimax` from the root (ply 0) with the full window, which must give the exact score.
 fn full_search(b: &Board, eval: Evaluation, depth: u32) -> i32 {
-    minimax(b, eval, 0, depth, i32::MIN, i32::MAX).0
+    window_search(b, eval, depth, i32::MIN, i32::MAX)
+}
+
+/// `minimax` from the root (ply 0) with the window `(alpha, beta)`.
+fn window_search(b: &Board, eval: Evaluation, depth: u32, alpha: i32, beta: i32) -> i32 {
+    minimax(SearchQuery {
+        board: b,
+        eval_type: eval,
+        ply: 0,
+        depth,
+        alpha,
+        beta,
+    })
+    .0
 }
 
 /// Runs for every evaluation: besides checking each one, this catches a search that ignores
@@ -55,7 +68,7 @@ fn alpha_beta_matches_the_reference_search_deeper() {
 /// - exact <= alpha ("fails low"): exact <= result <= alpha
 /// - exact >= beta ("fails high"): beta <= result <= exact
 ///
-/// Searching the root with a window, as `pick_move` can do, depends on this. It's how the
+/// `pick_move` passes bounds between root moves, so it depends on this. It's how the
 /// search handles bounds, so one evaluation is enough.
 #[test]
 fn narrow_windows_give_the_exact_score_or_a_bound() {
@@ -71,7 +84,7 @@ fn narrow_windows_give_the_exact_score_or_a_bound() {
                 (exact + 1, exact + 100),
             ];
             for (alpha, beta) in windows {
-                let (result, _) = minimax(&b, eval, 0, depth, alpha, beta);
+                let result = window_search(&b, eval, depth, alpha, beta);
                 let context = format!(
                     "window ({alpha}, {beta}), exact {exact}, got {result}, depth {depth}, position {b}"
                 );

@@ -202,9 +202,9 @@ fn random_heuristic_plays_legal_moves() {
     }
 }
 
-/// Compares the root search with the plain reference search, so it stays valid if
-/// `pick_move` starts passing alpha-beta bounds between root moves. Runs for every evaluation,
-/// which also checks that `pick_move` searches with the evaluation it was given.
+/// Compares the root search, which passes alpha-beta bounds between root moves, with the plain
+/// reference search. Runs for every evaluation, which also checks that `pick_move` searches with
+/// the evaluation it was given.
 #[test]
 fn returns_a_best_move_and_its_score() {
     for eval in EVALUATIONS {

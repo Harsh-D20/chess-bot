@@ -18,10 +18,20 @@ pub const MAX_PLY: u32 = 128;
 /// score required to mate
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - (MAX_PLY as i32);
 
+#[derive(Clone, Copy)]
+pub struct SearchQuery<'a> {
+    pub eval_type: Evaluation,
+    pub ply: u32,
+    pub depth: u32,
+    pub alpha: i32,
+    pub beta: i32,
+    pub board: &'a Board,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResult {
-    pub best_move: ChessMove,
     pub score: i32,
+    pub best_move: ChessMove,
     pub pv: Vec<ChessMove>,
 }
 
@@ -36,14 +46,20 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
     );
     let mut best_pv = Vec::new();
     for legal_move in MoveGen::new_legal(board) {
-        let (move_score, pv) = minimax(
-            &board.make_move_new(legal_move),
+        let (alpha, beta) = match board.side_to_move() {
+            White => (best_move.1, i32::MAX),
+            Black => (i32::MIN, best_move.1),
+        };
+        let query = SearchQuery {
+            board: &board.make_move_new(legal_move),
             eval_type,
-            1,
-            depth.saturating_sub(1),
-            i32::MIN,
-            i32::MAX,
-        );
+            ply: 1,
+            depth: depth.saturating_sub(1),
+            alpha,
+            beta,
+        };
+
+        let (move_score, pv) = minimax(query);
 
         let is_improved_score = match board.side_to_move() {
             White => move_score > best_move.1,
@@ -66,74 +82,85 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
 /// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
 ///
 /// Checkmate scores +/- (MATE_SCORE - ply) to prioritize faster checkmates.
-pub fn minimax(
-    board: &Board,
-    eval_type: Evaluation,
-    ply: u32,
-    depth: u32,
-    mut alpha: i32,
-    mut beta: i32,
-) -> (i32, Vec<ChessMove>) {
+pub fn minimax(query: SearchQuery) -> (i32, Vec<ChessMove>) {
+    let SearchQuery { board, .. } = query;
     match board.status() {
+        Stalemate => (0, Vec::new()),
+        // Lower ply means the mate came sooner, so it scores further from 0 (i.e. better).
+        Checkmate => match board.side_to_move() {
+            White => (-(MATE_SCORE - (query.ply as i32)), Vec::new()),
+            Black => (MATE_SCORE - (query.ply as i32), Vec::new()),
+        },
         Ongoing => {
-            if depth == 0 {
-                return (quiescence_search(board, eval_type, alpha, beta), Vec::new());
+            if query.depth == 0 {
+                return (
+                    quiescence_search(board, query.eval_type, query.alpha, query.beta),
+                    Vec::new(),
+                );
             }
-            let mut continuation = Vec::new();
-            // WHITE is maximizing player
-            if board.side_to_move() == White {
-                let mut score = i32::MIN;
-                for legal_move in MoveGen::new_legal(board) {
-                    let (pos_eval, line) = minimax(
-                        &board.make_move_new(legal_move),
-                        eval_type,
-                        ply + 1,
-                        depth - 1,
-                        alpha,
-                        beta,
-                    );
-                    if pos_eval > score {
-                        score = pos_eval;
-                        continuation = vec![legal_move];
-                        continuation.extend(line);
-                    }
-                    alpha = alpha.max(pos_eval);
-                    if beta <= alpha {
-                        break;
-                    }
-                }
-                (score, continuation)
-            } else {
-                // BLACK is minimizing player
-                let mut score = i32::MAX;
-                for legal_move in MoveGen::new_legal(board) {
-                    let (pos_eval, line) = minimax(
-                        &board.make_move_new(legal_move),
-                        eval_type,
-                        ply + 1,
-                        depth - 1,
-                        alpha,
-                        beta,
-                    );
-                    if pos_eval < score {
-                        score = pos_eval;
-                        continuation = vec![legal_move];
-                        continuation.extend(line);
-                    }
-                    beta = beta.min(pos_eval);
-                    if beta <= alpha {
-                        break;
-                    }
-                }
-                (score, continuation)
+            search_children(query)
+        }
+    }
+}
+
+fn search_children(
+    SearchQuery {
+        board,
+        eval_type,
+        ply,
+        depth,
+        mut alpha,
+        mut beta,
+    }: SearchQuery,
+) -> (i32, Vec<ChessMove>) {
+    debug_assert!(depth > 0);
+    let mut continuation = Vec::new();
+    // WHITE is maximizing player
+    if board.side_to_move() == White {
+        let mut score = i32::MIN;
+        for legal_move in MoveGen::new_legal(board) {
+            let (pos_eval, line) = minimax(SearchQuery {
+                board: &board.make_move_new(legal_move),
+                eval_type,
+                ply: ply + 1,
+                depth: depth - 1,
+                alpha,
+                beta,
+            });
+            if pos_eval > score {
+                score = pos_eval;
+                continuation = vec![legal_move];
+                continuation.extend(line);
+            }
+            alpha = alpha.max(pos_eval);
+            if beta <= alpha {
+                break;
             }
         }
-        Stalemate => (0, Vec::new()),
-        // Lower ply means the mate came sooner, so it scores further from 0.
-        Checkmate => match board.side_to_move() {
-            White => (-(MATE_SCORE - (ply as i32)), Vec::new()),
-            Black => (MATE_SCORE - (ply as i32), Vec::new()),
-        },
+        (score, continuation)
+    } else {
+        // BLACK is minimizing player
+        let mut score = i32::MAX;
+        for legal_move in MoveGen::new_legal(board) {
+            let (pos_eval, line) = minimax(SearchQuery {
+                board: &board.make_move_new(legal_move),
+                eval_type,
+                ply: ply + 1,
+                depth: depth - 1,
+                alpha,
+                beta,
+            });
+            if pos_eval < score {
+                score = pos_eval;
+                continuation = vec![legal_move];
+                continuation.extend(line);
+            }
+            beta = beta.min(pos_eval);
+            if beta <= alpha {
+                break;
+            }
+        }
+        (score, continuation)
     }
 }
 
@@ -203,7 +230,19 @@ mod tests {
 
     /// Like `full_search`, also returning the line `minimax` found.
     fn full_search_with_line(b: &Board, depth: u32) -> (i32, Vec<ChessMove>) {
-        minimax(b, Evaluation::Material, 0, depth, i32::MIN, i32::MAX)
+        search_from_ply(b, 0, depth)
+    }
+
+    /// Like `full_search_with_line`, for a `b` that is `ply` moves away from the root.
+    fn search_from_ply(b: &Board, ply: u32, depth: u32) -> (i32, Vec<ChessMove>) {
+        minimax(SearchQuery {
+            board: b,
+            eval_type: Evaluation::Material,
+            ply,
+            depth,
+            alpha: i32::MIN,
+            beta: i32::MAX,
+        })
     }
 
     /// White mates with Ra8, the only mating move.
@@ -256,35 +295,19 @@ mod tests {
     #[test]
     fn mates_score_their_distance_from_the_root() {
         for ply in [0, 1, 5, MAX_PLY] {
-            let mated = |b: &Board| minimax(b, Evaluation::Material, ply, 0, i32::MIN, i32::MAX).0;
+            let mated = |b: &Board| search_from_ply(b, ply, 0).0;
             let expected = MATE_SCORE - ply as i32;
             assert_eq!(mated(&white_mated()), -expected, "ply {ply}");
             assert_eq!(mated(&black_mated()), expected, "ply {ply}");
         }
         // Searched from ply 2, the mate in one lands on ply 3.
-        let from_ply_two = minimax(
-            &board(MATE_IN_ONE),
-            Evaluation::Material,
-            2,
-            1,
-            i32::MIN,
-            i32::MAX,
-        )
-        .0;
+        let (from_ply_two, _) = search_from_ply(&board(MATE_IN_ONE), 2, 1);
         assert_eq!(from_ply_two, MATE_SCORE - 3);
     }
 
     #[test]
     fn even_the_deepest_mate_reaches_the_threshold() {
-        let at_max_ply = minimax(
-            &black_mated(),
-            Evaluation::Material,
-            MAX_PLY,
-            0,
-            i32::MIN,
-            i32::MAX,
-        )
-        .0;
+        let (at_max_ply, _) = search_from_ply(&black_mated(), MAX_PLY, 0);
         assert_eq!(at_max_ply, MATE_THRESHOLD);
     }
 
