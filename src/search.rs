@@ -1,16 +1,43 @@
 use chess::{
     Board,
     BoardStatus::{Checkmate, Ongoing, Stalemate},
+    ChessMove,
     Color::{Black, White},
     MoveGen,
 };
 
-use crate::eval::eval_position;
-use crate::piece_value;
+use crate::eval::{eval_position, piece_value};
+
+/// minimax default depth
+pub const DEFAULT_DEPTH: u32 = 5;
 
 // define mate as +/- 100,000 for now
 // TODO: update to M notation
 pub const MATE_SCORE: i32 = 100_000;
+
+/// given a board, returns the best move as determined by material difference
+pub(crate) fn pick_material_move(board: &Board, depth: u32) -> Option<(ChessMove, i32)> {
+    let mut best_move = (
+        None,
+        match board.side_to_move() {
+            White => i32::MIN,
+            Black => i32::MAX,
+        },
+    );
+    for legal_move in MoveGen::new_legal(board) {
+        let move_score = minimax(&board.make_move_new(legal_move), depth.saturating_sub(1), i32::MIN, i32::MAX);
+
+        let is_improved_score = match board.side_to_move() {
+            White => move_score > best_move.1,
+            Black => move_score < best_move.1,
+        };
+
+        if is_improved_score {
+            best_move = (Some(legal_move), move_score)
+        }
+    }
+    best_move.0.map(|mv| (mv, best_move.1))
+}
 
 /// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
 ///
