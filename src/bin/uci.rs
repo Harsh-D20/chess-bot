@@ -1,9 +1,11 @@
 use chess::{Board, ChessMove, Color};
-use chess_bot::{DEFAULT_DEPTH, Heuristic, pick_move};
+use chess_bot::{DEFAULT_DEPTH, Heuristic, eval::Evaluation, pick_move};
 use std::{error::Error, io};
 
+// set the evaluation type for the engine
+const EVAL_TYPE: Evaluation = Evaluation::Material;
 // set the heuristic for the engine
-const HEURISTIC: chess_bot::Heuristic = Heuristic::Material;
+const HEURISTIC: chess_bot::Heuristic = Heuristic::Search(EVAL_TYPE);
 
 const MAX_DEPTH: u32 = 5;
 

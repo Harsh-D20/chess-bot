@@ -1,4 +1,4 @@
-use chess_bot::{DEFAULT_DEPTH, Heuristic::Material, pick_move};
+use chess_bot::{DEFAULT_DEPTH, Heuristic::Search, eval::Evaluation, pick_move};
 use std::io::{self, Write};
 
 use chess::{Board, ChessMove, File, Game, Rank, Square};
@@ -18,7 +18,7 @@ fn print_board(board: Board) {
 }
 
 fn make_engine_move(game: &mut Game) {
-    let Some((engine_move, _)) = pick_move(&game.current_position(), Material, DEFAULT_DEPTH)
+    let Some((engine_move, _)) = pick_move(&game.current_position(), Search(Evaluation::Material), DEFAULT_DEPTH)
     else {
         return;
     };

@@ -4,38 +4,51 @@
 #![allow(dead_code)]
 
 use chess::{Board, BoardStatus, ChessMove, Color, MoveGen};
-use chess_bot::{eval::eval_position, search::MATE_SCORE};
+use chess_bot::{eval::Evaluation, search::MATE_SCORE};
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IteratorRandom};
+
+/// Every evaluation the engine has. Tests of properties that must hold for any evaluation
+/// (color symmetry, agreement with the reference search, finding mates) loop over this list.
+pub const EVALUATIONS: [Evaluation; 1] = [Evaluation::Material];
+
+/// A name for test failure messages. The match has no `_` arm, so adding a variant to
+/// `Evaluation` stops the tests compiling until it's named here: add it to `EVALUATIONS` too.
+pub fn name(eval: Evaluation) -> &'static str {
+    match eval {
+        Evaluation::Material => "material",
+    }
+}
 
 /// Minimax with no pruning, then a quiescence search at the leaves, scored from White's point
 /// of view like `search::minimax`. It's written as negamax, differently from the engine on
-/// purpose, so the two are unlikely to share a bug. Every search the engine does must agree with it.
-pub fn reference_search(board: &Board, depth: u32) -> i32 {
-    sign(board) * negamax(board, depth)
+/// purpose, so the two are unlikely to share a bug. Every search the engine does must agree with
+/// it when both use the same evaluation.
+pub fn reference_search(board: &Board, eval: Evaluation, depth: u32) -> i32 {
+    sign(board) * negamax(board, eval, depth)
 }
 
 /// Scores from the side to move's point of view.
-fn negamax(board: &Board, depth: u32) -> i32 {
+fn negamax(board: &Board, eval: Evaluation, depth: u32) -> i32 {
     match board.status() {
         BoardStatus::Checkmate => -(MATE_SCORE + depth as i32),
         BoardStatus::Stalemate => 0,
-        BoardStatus::Ongoing if depth == 0 => quiesce(board, -i32::MAX, i32::MAX),
+        BoardStatus::Ongoing if depth == 0 => quiesce(board, eval, -i32::MAX, i32::MAX),
         BoardStatus::Ongoing => MoveGen::new_legal(board)
-            .map(|mv| -negamax(&board.make_move_new(mv), depth - 1))
+            .map(|mv| -negamax(&board.make_move_new(mv), eval, depth - 1))
             .max()
             .expect("an ongoing position has a legal move"),
     }
 }
 
 /// Searches captures only, from the side to move's point of view. The side to move can also
-/// stop capturing and keep the current material ("stand pat"). Captures are moves onto an enemy
-/// piece, so en passant isn't one, matching the engine.
+/// stop capturing and keep the current evaluation ("stand pat"). Captures are moves onto an
+/// enemy piece, so en passant isn't one, matching the engine.
 ///
 /// Unlike the main search, this prunes: trying every capture sequence can take tens of millions
 /// of positions. The bounds are `-i32::MAX..i32::MAX`, not `i32::MIN`, because negating
 /// `i32::MIN` overflows.
-fn quiesce(board: &Board, mut alpha: i32, beta: i32) -> i32 {
-    let stand_pat = sign(board) * eval_position(board);
+fn quiesce(board: &Board, eval: Evaluation, mut alpha: i32, beta: i32) -> i32 {
+    let stand_pat = sign(board) * eval.evaluate(board);
     if stand_pat >= beta {
         return stand_pat;
     }
@@ -50,7 +63,7 @@ fn quiesce(board: &Board, mut alpha: i32, beta: i32) -> i32 {
     let value = |sq| board.piece_on(sq).map_or(0, |p| ORDER_VALUES[p.to_index()]);
     captures.sort_by_key(|mv| (-value(mv.get_dest()), value(mv.get_source())));
     for mv in captures {
-        let score = -quiesce(&board.make_move_new(mv), -beta, -alpha);
+        let score = -quiesce(&board.make_move_new(mv), eval, -beta, -alpha);
         best = best.max(score);
         alpha = alpha.max(score);
         if alpha >= beta {
