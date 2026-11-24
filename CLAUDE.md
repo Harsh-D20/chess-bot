@@ -1,0 +1,121 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+A minimax chess engine in Rust, built as a learning project. The `chess` crate (3.2.0) provides the rules and move generation; the evaluation and search are written by hand. Once the bot plays well, the plan is to replace the `chess` crate with a hand-written move generator.
+
+**The user writes the code themselves.** Act as a tutor and reviewer. Explain, review, and use small snippets that show an API or Rust feature on its own. Don't implement features or edit `src/` unless the user explicitly asks. Running builds, tests, and throwaway experiments in a scratch directory is fine. The user knows Rust at an intermediate level, so skip basic syntax.
+
+## Commands
+
+```sh
+cargo build --release --bin uci      # target/release/uci, the engine binary GUIs run
+cargo run --bin uci                  # UCI engine on stdin/stdout
+cargo run --bin tui                  # terminal game, human vs. bot
+cargo clippy --all-targets
+cargo test                           # whole suite in a debug build, ~30s
+cargo test mate                      # only tests whose name contains "mate"
+
+# UCI smoke test (after 1.e4 the reply must be a Black move)
+printf 'uci\nisready\nposition startpos moves e2e4\ngo\nquit\n' | ./target/release/uci
+```
+
+- There is no `default-run`, so a plain `cargo run` fails. Always pass `--bin`.
+- Test engine strength and speed with release builds only; debug builds are many times slower.
+- Commits use Conventional Commits with scopes: `feat(engine): …`, `fix(tui): …`, `style: …`.
+
+## Architecture
+
+The package is one library crate (`chess_bot`) plus two binaries in `src/bin/` that share it only through its `pub` items. There is no `src/main.rs`.
+
+- `src/lib.rs`: module declarations and `pub use` re-exports only. `pick_move`, `Heuristic` and `DEFAULT_DEPTH` are re-exported at the crate root, so callers don't depend on which file defines them. Keep it that way when moving code.
+- `src/selector.rs` (private module): `Heuristic`, `pick_move`, and the random picker.
+- `src/search.rs` (`pub`): the root search `search` (`pub(crate)`), `minimax`, `quiescence_search`, `MATE_SCORE`, `MAX_PLY`, `MATE_THRESHOLD`, `DEFAULT_DEPTH`.
+- `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval`, and `piece_value` (`pub(crate)`, also used by `search.rs` for capture ordering).
+- `src/bin/uci.rs` (binary `uci`): the UCI protocol loop that GUIs talk to.
+- `src/bin/tui.rs` (binary `tui`): a terminal game built on `chess::Game`.
+
+Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which returns `Option<SearchResult>`, or `None` when the side to move has no legal move. `SearchResult` (in `search.rs`, derives `Debug, Clone, PartialEq`) has `best_move`, `score` and `pv`, the principal variation, with `pv[0] == best_move`. `Heuristic::Random` reports a score of 0 and `pv: vec![best_move]`. Depth 0 searches like depth 1 (`saturating_sub`). `DEFAULT_DEPTH` is 5. `Heuristic::Search(eval)` calls the root `search`, which searches every root move with `search::minimax(board, eval_type, ply, depth, alpha, beta)`, which searches the positions below the root with fail-soft alpha-beta pruning and returns `(score, line)`: the best line from `board` down. A node replaces its line only when a move strictly improves its score, putting that move in front of the child's line; the root does the same for the full PV. Checkmate, stalemate and depth 0 return an empty line, so the PV stops at the search depth even when the score depends on captures quiescence played after it. At depth 0 it calls the private `quiescence_search`, which searches captures only (most valuable victim first, then least valuable attacker), lets the side to move stand pat on `eval_type.evaluate(board)`, and prunes with the same bounds. `uci.rs` chooses the evaluation and heuristic with its `EVAL_TYPE` and `HEURISTIC` consts; `tui.rs` uses `Evaluation::Material`.
+
+### Evaluations
+
+The search is the same for every evaluation; only the score at the leaves differs. `Evaluation` is a `Copy` enum, passed by value through `search`, `minimax` and `quiescence_search`, and `Evaluation::evaluate` matches on it to call the scoring function (`Material` → `material_eval`). To add an evaluation:
+
+- Add a variant and its match arm in `eval.rs`. Nothing in the search changes.
+- Add it to `EVALUATIONS` and `name` in `tests/common/mod.rs`. `name` has no `_` arm, so the tests don't compile until you do.
+- Every evaluation must give a mirrored position the negated score and stay below `MATE_THRESHOLD`; the tests check both.
+
+The capture ordering in quiescence uses `piece_value` directly, whatever the evaluation. That's move ordering, which changes speed but not the score, so it stays material-based. Mate and stalemate scores are rules, not evaluation, and stay in `minimax`.
+
+### Score conventions
+
+- Scores are `i32` centipawns and **positive means good for White**, in every internal function. This is classic minimax: White maximizes and Black minimizes. The side is read from `board.side_to_move()`; there is no `maximizing` flag.
+- A checkmate scores `±(MATE_SCORE - ply)`, with `MATE_SCORE = 100_000`, where `ply` is the mate's distance from the root. Faster mates score further from 0, and a mate's score doesn't depend on the search depth. `minimax` checks `board.status()` *before* the `depth == 0` check, so a checkmate or stalemate on the last ply is still scored correctly.
+- `minimax(board, eval_type, ply, depth, alpha, beta)` takes `ply`, the distance of `board` from the root: pass 0 when `board` is the root. The root `search` passes 1 for its children. `ply` and `depth` are both `u32` and next to each other, so swapping them compiles.
+- `MAX_PLY` (128) bounds how far from the root any node can be, and `MATE_THRESHOLD = MATE_SCORE - MAX_PLY`: a score with `abs() >= MATE_THRESHOLD` is a mate, `MATE_SCORE - abs()` plies away. This holds because mates are only detected in `minimax`, at ply ≤ depth ≤ `MAX_DEPTH`, and `uci.rs` asserts `MAX_DEPTH <= MAX_PLY` at compile time. Adding check extensions or mate detection in quiescence lets `ply` exceed the depth; then guard the recursion with `MAX_PLY`. Evaluations must stay below the threshold (the most material possible is 10,300).
+- `minimax` returns the exact score only when called with the full window `i32::MIN, i32::MAX`. With a narrower window, a score outside it comes back as a bound on that side of the window. Scores are never negated (this isn't negamax), so `i32::MIN` and `i32::MAX` are safe bounds.
+- UCI `score cp` must be from the side to move's point of view, so `uci.rs` negates the score when Black is to move. This is intentional. Raw logs show negative numbers when the engine is playing Black and losing; GUIs convert the score back.
+- The `info` line's `pv` field is the whole PV, UCI moves joined by single spaces. A doubled or trailing space can break GUIs that split on `' '`; `pv_is_a_line_of_legal_moves_starting_with_bestmove` checks for it.
+- Mates go out as `score mate N` instead of `cp`: `N` counts moves, not plies (`(plies + 1) / 2`), from the side to move's point of view, and is negative when the side to move is getting mated. GUIs display it as M2 or #2. Exactly one `info` line is printed per `go`, because GUIs keep the last one.
+
+### Boards are copy-make
+
+`chess::Board` is `Copy`. `board.make_move_new(mv)` returns a **new** board and leaves `board` unchanged. The method isn't `#[must_use]`, so calling it without using the result does nothing and gives no warning; this bug has already happened twice in this project. `make_move(&self, m, &mut result)` doesn't change `self` either. There is no make/unmake: to "undo" a move, use the previous board.
+
+### UCI handling (`uci.rs`)
+
+- Every `position` command rebuilds the board from scratch: `startpos` or `fen …`, then the move list. Each move is checked with `board.legal(mv)` first, because the crate's `make_move` panics when the source square is empty.
+- stdout carries protocol messages only. Send diagnostics to stderr with `eprintln!`.
+- `go depth N` sets the search depth, clamped to `1..=MAX_DEPTH` (`MAX_DEPTH` is a const in `uci.rs`, currently 5). Without a valid `depth` (plain `go`, `go infinite`, clock times only) the search uses `DEFAULT_DEPTH`. Other `go` arguments are ignored. The `info` line reports the depth actually searched.
+- Search cost grows quickly with depth. Before raising `MAX_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position.
+
+## Tests
+
+- Unit tests sit at the bottom of `eval.rs` and `search.rs`. Integration tests in `tests/`:
+  - `engine.rs` tests `pick_move`.
+  - `search.rs` checks the alpha-beta `minimax` against the reference search, checks the bounds it returns for narrow windows, and checks that mirroring the colors negates the score.
+  - `uci.rs` runs the real binary through `env!("CARGO_BIN_EXE_uci")`.
+- Shared helpers are in `tests/common/mod.rs`: `reference_search`, seeded `random_positions`, and `mirror`. `reference_search` is the ground truth for every search test: negamax with no pruning in the main search, then its own quiescence search (negamax with alpha-beta, captures sorted most valuable victim first). The quiescence part prunes and sorts only because without that some test positions take tens of millions of positions. Keep the main search unpruned. Its signature is `reference_search(board, eval, ply, depth)`, mirroring `minimax`; it must agree with the engine when both use the same evaluation and ply. `tests/engine.rs` passes ply 1 for the root's children.
+- Tests of properties every evaluation must have loop over `EVALUATIONS`: agreement with the reference search (depths 0–2 and in `pick_move`), color symmetry of the evaluation, and finding mates. With a second evaluation in the list, these also catch search code that ignores its `eval_type` and calls `material_eval` directly; this was checked by planting that bug. Tests that expect material values (`800`, a free queen) or that test how the search passes bounds (narrow windows, depth 3, search symmetry) use `Evaluation::Material` only. Each evaluation added makes the looped tests slower, mostly `alpha_beta_matches_the_reference_search`.
+- The reference counts a capture as a move onto an enemy piece, like the engine: no en passant, no quiet promotions. If the engine's quiescence starts including either, change the reference to match.
+- `tests/engine.rs` searches at its own `DEPTH` const (3), not `DEFAULT_DEPTH`, so the suite stays fast in a debug build. UCI tests that need a deep search use a small endgame position.
+- A UCI test that only checks the `info` line's `depth` can't tell whether the search really ran at that depth; `go_depth_changes_how_deep_the_engine_searches` checks the score instead.
+- PV tests in `tests/engine.rs`: the PV starts with the best move, plays out legally and is as long as the depth unless the game ends; a mate's PV has exactly `MATE_SCORE - |score|` moves and ends in checkmate; and every position along the PV, searched by the reference as ply `k` to the remaining depth, has the root's score. Only that last test catches a PV that is legal but isn't the best line (for example, one updated for every move searched instead of only for a new best); this was checked by planting that bug.
+- Check new search code (move ordering, root bounds) against `reference_search`. Its main search doesn't prune, so it's slow: depth 2 for most tests, depth 3 only on a handful of positions.
+- Positions from random play are tactical (many pieces under attack), so they're expensive for quiescence. Without the capture ordering, a single depth-2 search took seconds even in release and the debug suite took many minutes; if the suite suddenly gets slow, check the ordering first.
+- The tests check that scores are correct, not that pruning happens. A change that disables pruning (for example, Black updating `alpha` instead of `beta`) still passes them. Only node counts or timings would show it.
+
+## `chess` crate gotchas
+
+- `chess::Error` is built on the `failure` crate. It implements `Display` but **not** `std::error::Error`, so `?` can't convert it into `Box<dyn Error>`.
+- `ChessMove::from_san` is strict:
+  - captures must include `x`
+  - promotions are written `e8Q`, not `e8=Q`
+  - castling must be exactly `O-O` or `O-O-O`
+  - en passant only parses with a space and then `e.p.` after the move (`exd6 e.p.`)
+- Parsing a UCI string (`"e2e4".parse::<ChessMove>()`) does **not** check that the move is legal.
+- `Board::status()` reports only checkmate and stalemate. A `Board` has no history, so it can't detect threefold repetition or the 50-move rule. `Game::can_declare_draw()` tracks repetition.
+- `Board`'s `Display` writes the en passant field as the square of the pawn that can be captured (`d5`), not the standard target square (`d6`). Its parser accepts both.
+- `MoveGen::movegen_perft_test(&board, depth)` is the reference for a future hand-written move generator. Perft from the starting position is 20, 400, 8,902 and 197,281 at depths 1–4.
+- `MoveGen::set_iterator_mask(bitboard)` makes the generator yield moves to those squares first, e.g. captures, for move ordering.
+
+## Testing in En Croissant
+
+The engine is registered in En Croissant as a local engine that runs `target/release/uci`, so rebuild the release binary after each change. En Croissant's engine log shows the raw UCI traffic, and it sends `position fen <starting FEN> moves …` rather than `startpos`. Analysis sends `go depth 24`, which `uci.rs` caps at `MAX_DEPTH`. Play mode ignores `info` lines. Analysis discards any `info` line without a `pv`, so the engine's evaluation only appears there once `pv` is included.
+
+## Known limitations (expected, not bugs)
+
+- **Horizon effect (what's left of it):** quiescence searches captures only. It ignores checks, quiet promotions and en passant, stands pat even when the side to move is in check, and doesn't notice a capture that gives checkmate. Before quiescence, scores swung by a pawn every move because whoever moved last grabbed a defended pawn; `pawn_grabs_at_the_horizon_are_answered` guards against that coming back.
+- **Tie-breaking:** among moves with equal scores, the first one generated wins, so the engine plays the same moves every game.
+
+## Planned order of work
+
+1. Alpha-beta pruning. Done in `search::minimax`; the root `search` still searches every move with the full window.
+2. Quiescence search. Done, before move ordering, with captures ordered most valuable victim first (MVV-LVA).
+3. Move ordering in the main search. **Next.** Start with root bounds: pass the best score so far as `alpha` (White) or `beta` (Black) to later root moves (measured 5–17× faster earlier; `returns_a_best_move_and_its_score` and the PV tests stay valid with it). Then search captures first in `minimax`, reusing quiescence's MVV-LVA sort. Add a node counter first so the gain can be measured, since the tests don't check pruning; that's the second piece of shared search state (after `eval_type`), so a good time to introduce a search struct that will later hold the stop flag and a PV table. Then time depth 6 and consider raising `MAX_DEPTH`.
+4. Piece-square tables.
+5. Iterative deepening and time management.
+6. Strength testing with `cutechess-cli`.
+7. A hand-written move generator, checked with perft against the `chess` crate.
