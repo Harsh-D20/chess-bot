@@ -1,8 +1,8 @@
 //! Tests for `pick_move`, the function both binaries call.
 //!
-//! Tests of the rules (mates, stalemate, no move when the game is over) and of the root
-//! search's score run for every evaluation. Tests that expect a particular material gain use
-//! the material evaluation.
+//! Tests of the rules (mates, stalemate, no move when the game is over), of the root
+//! search's score and of the principal variation run for every evaluation. Tests that expect a
+//! particular material gain use the material evaluation.
 
 mod common;
 
@@ -11,7 +11,7 @@ use chess_bot::{
     Heuristic,
     eval::Evaluation,
     pick_move,
-    search::{MATE_SCORE, MATE_THRESHOLD},
+    search::{MATE_SCORE, MATE_THRESHOLD, SearchResult},
 };
 use common::{EVALUATIONS, board, mirror, name, play, random_positions, reference_search};
 
@@ -22,9 +22,27 @@ const DEPTH: u32 = 3;
 const MATE_IN_TWO: &str = "7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
 
 /// `pick_move` searching with `eval`, failing the test if it returns no move.
-fn best_move(b: &Board, eval: Evaluation, depth: u32) -> (ChessMove, i32) {
+fn search(b: &Board, eval: Evaluation, depth: u32) -> SearchResult {
     pick_move(b, Heuristic::Search(eval), depth)
         .unwrap_or_else(|| panic!("no move returned with the {} evaluation at depth {depth} for {b}", name(eval)))
+}
+
+/// The move and score from `search`.
+fn best_move(b: &Board, eval: Evaluation, depth: u32) -> (ChessMove, i32) {
+    let result = search(b, eval, depth);
+    (result.best_move, result.score)
+}
+
+/// Plays `line` from `b`, failing the test on an illegal move, and returns every position along
+/// the way: `b` itself first, then the position after each move.
+fn play_line(b: &Board, line: &[ChessMove]) -> Vec<Board> {
+    let mut positions = vec![*b];
+    for &mv in line {
+        let last = *positions.last().expect("starts with b");
+        assert!(last.legal(mv), "{mv} isn't legal in {last} (line {line:?} from {b})");
+        positions.push(last.make_move_new(mv));
+    }
+    positions
 }
 
 fn gives_mate(b: &Board, mv: ChessMove) -> bool {
@@ -144,7 +162,11 @@ fn returns_no_move_when_the_game_is_over() {
 fn random_heuristic_plays_legal_moves() {
     for b in random_positions(100, 5) {
         match pick_move(&b, Heuristic::Random, DEPTH) {
-            Some((mv, _)) => assert!(b.legal(mv), "{mv} isn't legal in {b}"),
+            Some(result) => {
+                let mv = result.best_move;
+                assert!(b.legal(mv), "{mv} isn't legal in {b}");
+                assert_eq!(result.pv, [mv], "{b}");
+            }
             None => assert_eq!(MoveGen::new_legal(&b).len(), 0, "no move returned for {b}"),
         }
     }
@@ -173,6 +195,75 @@ fn returns_a_best_move_and_its_score() {
                 assert_eq!(score, best, "reported score: {context}");
                 let chosen = scores.iter().find(|&&(m, _)| m == mv).map(|&(_, s)| s);
                 assert_eq!(chosen, Some(best), "{mv} isn't a best move: {context}");
+            }
+        }
+    }
+}
+
+/// The PV starts with the best move, plays out legally, and is as long as the depth unless
+/// the game ends first.
+#[test]
+fn principal_variation_is_a_legal_line_from_the_best_move() {
+    for eval in EVALUATIONS {
+        for b in ongoing_positions(10, 11) {
+            for depth in 1..=DEPTH {
+                let context = format!("{} evaluation, depth {depth}, position {b}", name(eval));
+                let result = search(&b, eval, depth);
+                assert_eq!(result.pv.first(), Some(&result.best_move), "{context}");
+                let positions = play_line(&b, &result.pv);
+                let end = positions.last().expect("starts with b");
+                assert!(result.pv.len() <= depth as usize, "PV longer than the depth: {context}");
+                if result.pv.len() < depth as usize {
+                    assert_ne!(end.status(), BoardStatus::Ongoing, "PV stops before the depth: {context}");
+                }
+            }
+        }
+    }
+}
+
+/// What makes a line a principal variation: if both sides play it, the score never changes.
+/// So every position along it, searched by the reference to the depth that's left, has the
+/// root's score. Mates count plies from the root, so position `k` is searched as ply `k`.
+#[test]
+fn every_position_on_the_principal_variation_has_the_root_score() {
+    for eval in EVALUATIONS {
+        for b in ongoing_positions(10, 12) {
+            for depth in 1..=2 {
+                let result = search(&b, eval, depth);
+                for (ply, position) in play_line(&b, &result.pv).iter().enumerate() {
+                    let ply = ply as u32;
+                    assert_eq!(
+                        reference_search(position, eval, ply, depth - ply),
+                        result.score,
+                        "{} evaluation, depth {depth}, after {ply} moves of {:?} from {b}",
+                        name(eval),
+                        result.pv
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn principal_variation_of_a_mate_ends_in_checkmate() {
+    // Scores from White's point of view; mate in one lands on ply 1, mate in two on ply 3.
+    let cases = [
+        ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", MATE_SCORE - 1),
+        ("r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", -(MATE_SCORE - 1)),
+        (MATE_IN_TWO, MATE_SCORE - 3),
+        ("1r4k1/r7/8/8/8/8/8/7K b - - 0 1", -(MATE_SCORE - 3)),
+    ];
+    for eval in EVALUATIONS {
+        for (fen, expected_score) in cases {
+            for depth in [DEPTH, DEPTH + 1] {
+                let context = format!("{} evaluation, depth {depth}, {fen}", name(eval));
+                let result = search(&board(fen), eval, depth);
+                assert_eq!(result.score, expected_score, "{context}");
+                let plies_to_mate = (MATE_SCORE - result.score.abs()) as usize;
+                assert_eq!(result.pv.len(), plies_to_mate, "{context}: {:?}", result.pv);
+                let positions = play_line(&board(fen), &result.pv);
+                assert_eq!(positions.last().map(Board::status), Some(BoardStatus::Checkmate), "{context}");
             }
         }
     }

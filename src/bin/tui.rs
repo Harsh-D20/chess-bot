@@ -18,11 +18,11 @@ fn print_board(board: Board) {
 }
 
 fn make_engine_move(game: &mut Game) {
-    let Some((engine_move, _)) = pick_move(&game.current_position(), Search(Evaluation::Material), DEFAULT_DEPTH)
+    let Some(result) = pick_move(&game.current_position(), Search(Evaluation::Material), DEFAULT_DEPTH)
     else {
         return;
     };
-    game.make_move(engine_move);
+    game.make_move(result.best_move);
 }
 
 fn main() {

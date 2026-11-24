@@ -6,9 +6,9 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::str::FromStr;
 
-use chess::{Board, ChessMove};
+use chess::{Board, BoardStatus, ChessMove};
 use chess_bot::DEFAULT_DEPTH;
-use common::play;
+use common::{board, play};
 
 /// King and pawn against king: few legal moves, so even the deepest search is quick.
 const ENDGAME: &str = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
@@ -71,6 +71,16 @@ fn score_mate(lines: &[String]) -> i32 {
 
 fn info_lines(lines: &[String]) -> Vec<&String> {
     lines.iter().filter(|l| l.starts_with("info")).collect()
+}
+
+/// The moves in the `pv` field of the engine's last `info` line. It splits on single spaces,
+/// so a doubled or trailing space shows up as an empty move and fails the test.
+fn pv_moves(lines: &[String]) -> Vec<&str> {
+    let info = info_lines(lines).pop().unwrap_or_else(|| panic!("no info line in {lines:?}"));
+    let (_, pv) = info.split_once(" pv ").unwrap_or_else(|| panic!("no pv in {info:?}"));
+    let moves: Vec<&str> = pv.split(' ').collect();
+    assert!(moves.iter().all(|m| !m.is_empty()), "empty move in the pv of {info:?}");
+    moves
 }
 
 fn reported_depth(lines: &[String]) -> u32 {
@@ -155,6 +165,34 @@ fn reports_mates_in_moves_from_the_side_to_moves_point_of_view() {
         assert_eq!(score_mate(&lines), expected, "{fen}: {lines:?}");
         assert_eq!(info_lines(&lines).len(), 1, "one info line per search: {lines:?}");
     }
+}
+
+/// The `pv` field is the whole line: legal UCI moves separated by single spaces, starting
+/// with the `bestmove`, as long as the depth unless it ends in mate.
+#[test]
+fn pv_is_a_line_of_legal_moves_starting_with_bestmove() {
+    let cases = [
+        ("position startpos moves e2e4".to_string(), play(&["e2e4"]), 3),
+        (format!("position fen {ENDGAME}"), board(ENDGAME), 3),
+        (format!("position fen {MATE_IN_TWO}"), board(MATE_IN_TWO), 4),
+    ];
+    for (position, start, depth) in cases {
+        let lines = run_engine(&format!("{position}\ngo depth {depth}\n"));
+        let pv = pv_moves(&lines);
+        assert_eq!(pv[0], bestmove(&lines), "{lines:?}");
+        let mut b = start;
+        for mv in &pv {
+            let parsed: ChessMove = mv.parse().unwrap_or_else(|_| panic!("{mv} isn't a UCI move: {lines:?}"));
+            assert!(b.legal(parsed), "{mv} isn't legal in {b}: {lines:?}");
+            b = b.make_move_new(parsed);
+        }
+        if pv.len() != depth {
+            assert_eq!(b.status(), BoardStatus::Checkmate, "short pv that doesn't mate: {lines:?}");
+        }
+    }
+    // Mate in two: three plies, the last one mating.
+    let lines = run_engine(&format!("position fen {MATE_IN_TWO}\ngo depth 4\n"));
+    assert_eq!(pv_moves(&lines).len(), 3, "{lines:?}");
 }
 
 #[test]

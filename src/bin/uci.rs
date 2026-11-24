@@ -1,9 +1,6 @@
 use chess::{Board, ChessMove, Color};
 use chess_bot::{
-    DEFAULT_DEPTH, Heuristic,
-    eval::Evaluation,
-    pick_move,
-    search::{MATE_SCORE, MATE_THRESHOLD, MAX_PLY},
+    DEFAULT_DEPTH, Heuristic, eval::Evaluation, pick_move, search::{MATE_SCORE, MATE_THRESHOLD, MAX_PLY, SearchResult},
 };
 use std::{error::Error, io};
 
@@ -80,16 +77,20 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     .nth(1)
                     .and_then(|t| t.parse().ok());
                 let depth = requested.unwrap_or(DEFAULT_DEPTH).clamp(1, MAX_DEPTH);
-                if let Some((mv, score)) = pick_move(&board, HEURISTIC, depth) {
+                if let Some(SearchResult { best_move, score, pv}) = pick_move(&board, HEURISTIC, depth) {
+                    let pv: Vec<String> = pv.iter().map(|m| m.to_string()).collect();
+                    let pv = pv.join(" ");
                     if score.abs() >= MATE_THRESHOLD {
                         println!(
                             "info depth {} score mate {} pv {}",
                             depth,
                             match board.side_to_move() {
-                                Color::White => score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
-                                Color::Black => -score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
+                                Color::White =>
+                                    score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
+                                Color::Black =>
+                                    -score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
                             },
-                            mv
+                            pv
                         )
                     } else {
                         println!(
@@ -99,10 +100,10 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                                 Color::White => score,
                                 Color::Black => -score,
                             },
-                            mv
+                            pv
                         );
                     }
-                    println!("bestmove {mv}");
+                    println!("bestmove {best_move}");
                 } else {
                     // no legal move found
                     println!("bestmove 0000");

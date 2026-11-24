@@ -18,8 +18,15 @@ pub const MAX_PLY: u32 = 128;
 /// score required to mate
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - (MAX_PLY as i32);
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchResult {
+    pub best_move: ChessMove,
+    pub score: i32,
+    pub pv: Vec<ChessMove>,
+}
+
 /// given a board, returns the best move as determined by the eval_type
-pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option<(ChessMove, i32)> {
+pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option<SearchResult> {
     let mut best_move = (
         None,
         match board.side_to_move() {
@@ -27,8 +34,16 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
             Black => i32::MAX,
         },
     );
+    let mut best_pv = Vec::new();
     for legal_move in MoveGen::new_legal(board) {
-        let move_score = minimax(&board.make_move_new(legal_move), eval_type, 1, depth.saturating_sub(1), i32::MIN, i32::MAX);
+        let (move_score, pv) = minimax(
+            &board.make_move_new(legal_move),
+            eval_type,
+            1,
+            depth.saturating_sub(1),
+            i32::MIN,
+            i32::MAX,
+        );
 
         let is_improved_score = match board.side_to_move() {
             White => move_score > best_move.1,
@@ -36,54 +51,88 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
         };
 
         if is_improved_score {
-            best_move = (Some(legal_move), move_score)
+            best_move = (Some(legal_move), move_score);
+            best_pv = vec![legal_move];
+            best_pv.extend(pv);
         }
     }
-    best_move.0.map(|mv| (mv, best_move.1))
+    best_move.0.map(|mv| SearchResult {
+        best_move: mv,
+        score: best_move.1,
+        pv: best_pv,
+    })
 }
 
 /// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
 ///
 /// Checkmate scores +/- (MATE_SCORE - ply) to prioritize faster checkmates.
-pub fn minimax(board: &Board, eval_type: Evaluation, ply: u32, depth: u32, mut alpha: i32, mut beta: i32) -> i32 {
+pub fn minimax(
+    board: &Board,
+    eval_type: Evaluation,
+    ply: u32,
+    depth: u32,
+    mut alpha: i32,
+    mut beta: i32,
+) -> (i32, Vec<ChessMove>) {
     match board.status() {
         Ongoing => {
             if depth == 0 {
-                return quiescence_search(board, eval_type, alpha, beta);
+                return (quiescence_search(board, eval_type, alpha, beta), Vec::new());
             }
+            let mut continuation = Vec::new();
             // WHITE is maximizing player
             if board.side_to_move() == White {
                 let mut score = i32::MIN;
                 for legal_move in MoveGen::new_legal(board) {
-                    let pos_eval =
-                        minimax(&board.make_move_new(legal_move), eval_type, ply + 1, depth - 1, alpha, beta);
-                    score = score.max(pos_eval);
+                    let (pos_eval, line) = minimax(
+                        &board.make_move_new(legal_move),
+                        eval_type,
+                        ply + 1,
+                        depth - 1,
+                        alpha,
+                        beta,
+                    );
+                    if pos_eval > score {
+                        score = pos_eval;
+                        continuation = vec![legal_move];
+                        continuation.extend(line);
+                    }
                     alpha = alpha.max(pos_eval);
                     if beta <= alpha {
                         break;
                     }
                 }
-                score
+                (score, continuation)
             } else {
                 // BLACK is minimizing player
                 let mut score = i32::MAX;
                 for legal_move in MoveGen::new_legal(board) {
-                    let pos_eval =
-                        minimax(&board.make_move_new(legal_move), eval_type, ply + 1, depth - 1, alpha, beta);
-                    score = score.min(pos_eval);
+                    let (pos_eval, line) = minimax(
+                        &board.make_move_new(legal_move),
+                        eval_type,
+                        ply + 1,
+                        depth - 1,
+                        alpha,
+                        beta,
+                    );
+                    if pos_eval < score {
+                        score = pos_eval;
+                        continuation = vec![legal_move];
+                        continuation.extend(line);
+                    }
                     beta = beta.min(pos_eval);
                     if beta <= alpha {
                         break;
                     }
                 }
-                score
+                (score, continuation)
             }
         }
-        Stalemate => 0,
+        Stalemate => (0, Vec::new()),
         // Lower ply means the mate came sooner, so it scores further from 0.
         Checkmate => match board.side_to_move() {
-            White => -(MATE_SCORE - (ply as i32)),
-            Black => MATE_SCORE - (ply as i32),
+            White => (-(MATE_SCORE - (ply as i32)), Vec::new()),
+            Black => (MATE_SCORE - (ply as i32), Vec::new()),
         },
     }
 }
@@ -149,6 +198,11 @@ mod tests {
     /// Searches `b` as the root (ply 0) with the material evaluation and the full window,
     /// which gives the exact score.
     fn full_search(b: &Board, depth: u32) -> i32 {
+        full_search_with_line(b, depth).0
+    }
+
+    /// Like `full_search`, also returning the line `minimax` found.
+    fn full_search_with_line(b: &Board, depth: u32) -> (i32, Vec<ChessMove>) {
         minimax(b, Evaluation::Material, 0, depth, i32::MIN, i32::MAX)
     }
 
@@ -186,28 +240,76 @@ mod tests {
     fn checkmated_side_loses() {
         // Checkmated at the root, zero plies away: the full mate score, whatever the depth.
         for depth in 0..=3 {
-            assert_eq!(full_search(&white_mated(), depth), -MATE_SCORE, "depth {depth}");
-            assert_eq!(full_search(&black_mated(), depth), MATE_SCORE, "depth {depth}");
+            assert_eq!(
+                full_search(&white_mated(), depth),
+                -MATE_SCORE,
+                "depth {depth}"
+            );
+            assert_eq!(
+                full_search(&black_mated(), depth),
+                MATE_SCORE,
+                "depth {depth}"
+            );
         }
     }
 
     #[test]
     fn mates_score_their_distance_from_the_root() {
         for ply in [0, 1, 5, MAX_PLY] {
-            let mated = |b: &Board| minimax(b, Evaluation::Material, ply, 0, i32::MIN, i32::MAX);
+            let mated = |b: &Board| minimax(b, Evaluation::Material, ply, 0, i32::MIN, i32::MAX).0;
             let expected = MATE_SCORE - ply as i32;
             assert_eq!(mated(&white_mated()), -expected, "ply {ply}");
             assert_eq!(mated(&black_mated()), expected, "ply {ply}");
         }
         // Searched from ply 2, the mate in one lands on ply 3.
-        let from_ply_two = minimax(&board(MATE_IN_ONE), Evaluation::Material, 2, 1, i32::MIN, i32::MAX);
+        let from_ply_two = minimax(
+            &board(MATE_IN_ONE),
+            Evaluation::Material,
+            2,
+            1,
+            i32::MIN,
+            i32::MAX,
+        )
+        .0;
         assert_eq!(from_ply_two, MATE_SCORE - 3);
     }
 
     #[test]
     fn even_the_deepest_mate_reaches_the_threshold() {
-        let at_max_ply = minimax(&black_mated(), Evaluation::Material, MAX_PLY, 0, i32::MIN, i32::MAX);
+        let at_max_ply = minimax(
+            &black_mated(),
+            Evaluation::Material,
+            MAX_PLY,
+            0,
+            i32::MIN,
+            i32::MAX,
+        )
+        .0;
         assert_eq!(at_max_ply, MATE_THRESHOLD);
+    }
+
+    #[test]
+    fn line_is_empty_where_the_main_search_stops() {
+        // At depth 0 quiescence takes over and adds no moves; a finished game has none.
+        for b in [Board::default(), white_mated(), board(STALEMATE)] {
+            assert_eq!(full_search_with_line(&b, 0).1, [], "{b}");
+        }
+        assert_eq!(full_search_with_line(&white_mated(), 3).1, [], "checkmated at the root");
+    }
+
+    #[test]
+    fn line_of_a_mate_ends_in_checkmate() {
+        // Mate in two lands on ply 3, so the line has exactly three moves at any depth from 3.
+        for depth in 3..=4 {
+            let (score, line) = full_search_with_line(&board(MATE_IN_TWO), depth);
+            assert_eq!(score, MATE_SCORE - 3, "depth {depth}");
+            assert_eq!(line.len(), 3, "depth {depth}: {line:?}");
+            let end = line.iter().fold(board(MATE_IN_TWO), |b, &mv| {
+                assert!(b.legal(mv), "{mv} isn't legal in {b}");
+                b.make_move_new(mv)
+            });
+            assert_eq!(end.status(), Checkmate, "depth {depth}: {line:?}");
+        }
     }
 
     #[test]
@@ -237,10 +339,18 @@ mod tests {
     #[test]
     fn mate_scores_do_not_depend_on_the_depth() {
         for depth in 1..=4 {
-            assert_eq!(full_search(&board(MATE_IN_ONE), depth), MATE_SCORE - 1, "depth {depth}");
+            assert_eq!(
+                full_search(&board(MATE_IN_ONE), depth),
+                MATE_SCORE - 1,
+                "depth {depth}"
+            );
         }
         for depth in 3..=4 {
-            assert_eq!(full_search(&board(MATE_IN_TWO), depth), MATE_SCORE - 3, "depth {depth}");
+            assert_eq!(
+                full_search(&board(MATE_IN_TWO), depth),
+                MATE_SCORE - 3,
+                "depth {depth}"
+            );
         }
     }
 
@@ -257,8 +367,14 @@ mod tests {
     #[test]
     fn quiescence_takes_a_free_piece() {
         // The rook takes an undefended knight: material goes from 200 to 500 in the mover's favor.
-        assert_eq!(full_search(&board("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1"), 0), 500);
-        assert_eq!(full_search(&board("3rk3/8/8/8/3N4/8/8/4K3 b - - 0 1"), 0), -500);
+        assert_eq!(
+            full_search(&board("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1"), 0),
+            500
+        );
+        assert_eq!(
+            full_search(&board("3rk3/8/8/8/3N4/8/8/4K3 b - - 0 1"), 0),
+            -500
+        );
     }
 
     #[test]
