@@ -294,7 +294,11 @@ mod tests {
         for b in [Board::default(), white_mated(), board(STALEMATE)] {
             assert_eq!(full_search_with_line(&b, 0).1, [], "{b}");
         }
-        assert_eq!(full_search_with_line(&white_mated(), 3).1, [], "checkmated at the root");
+        assert_eq!(
+            full_search_with_line(&white_mated(), 3).1,
+            [],
+            "checkmated at the root"
+        );
     }
 
     #[test]

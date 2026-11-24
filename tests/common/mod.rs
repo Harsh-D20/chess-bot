@@ -82,7 +82,11 @@ const ORDER_VALUES: [i32; 6] = [1, 3, 3, 5, 9, 100];
 
 /// +1 when White is to move, -1 when Black is.
 fn sign(board: &Board) -> i32 {
-    if board.side_to_move() == Color::White { 1 } else { -1 }
+    if board.side_to_move() == Color::White {
+        1
+    } else {
+        -1
+    }
 }
 
 pub fn board(fen: &str) -> Board {
@@ -91,9 +95,9 @@ pub fn board(fen: &str) -> Board {
 
 /// Plays UCI moves from the starting position.
 pub fn play(moves: &[&str]) -> Board {
-    moves
-        .iter()
-        .fold(Board::default(), |b, mv| b.make_move_new(mv.parse().expect("valid UCI move")))
+    moves.iter().fold(Board::default(), |b, mv| {
+        b.make_move_new(mv.parse().expect("valid UCI move"))
+    })
 }
 
 /// Positions reached by playing random moves from the start.
@@ -120,7 +124,12 @@ pub fn random_positions(count: usize, seed: u64) -> Vec<Board> {
 pub fn mirror(board: &Board) -> Board {
     let fen = board.to_string();
     let fields: Vec<&str> = fen.split_whitespace().collect();
-    let placement = fields[0].split('/').rev().map(swap_case).collect::<Vec<_>>().join("/");
+    let placement = fields[0]
+        .split('/')
+        .rev()
+        .map(swap_case)
+        .collect::<Vec<_>>()
+        .join("/");
     let side = if fields[1] == "w" { "b" } else { "w" };
     let castling = match fields[2] {
         "-" => "-".to_string(),
@@ -143,6 +152,12 @@ pub fn mirror(board: &Board) -> Board {
 
 fn swap_case(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c.to_ascii_uppercase() })
+        .map(|c| {
+            if c.is_ascii_uppercase() {
+                c.to_ascii_lowercase()
+            } else {
+                c.to_ascii_uppercase()
+            }
+        })
         .collect()
 }

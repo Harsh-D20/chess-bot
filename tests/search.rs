@@ -42,7 +42,11 @@ fn alpha_beta_matches_the_reference_search_deeper() {
     // one evaluation, since this tests how the bounds are passed, not the evaluation.
     let eval = Evaluation::Material;
     for b in random_positions(6, 10) {
-        assert_eq!(full_search(&b, eval, 3), reference_search(&b, eval, 0, 3), "{b}");
+        assert_eq!(
+            full_search(&b, eval, 3),
+            reference_search(&b, eval, 0, 3),
+            "{b}"
+        );
     }
 }
 
@@ -68,7 +72,9 @@ fn narrow_windows_give_the_exact_score_or_a_bound() {
             ];
             for (alpha, beta) in windows {
                 let (result, _) = minimax(&b, eval, 0, depth, alpha, beta);
-                let context = format!("window ({alpha}, {beta}), exact {exact}, got {result}, depth {depth}, position {b}");
+                let context = format!(
+                    "window ({alpha}, {beta}), exact {exact}, got {result}, depth {depth}, position {b}"
+                );
                 if exact <= alpha {
                     assert!(exact <= result && result <= alpha, "fail low: {context}");
                 } else if exact >= beta {
@@ -112,7 +118,11 @@ fn no_evaluation_can_be_mistaken_for_a_mate() {
     for eval in EVALUATIONS {
         for b in [most_material, mirror(&most_material)] {
             let score = eval.evaluate(&b);
-            assert!(score.abs() < MATE_THRESHOLD, "{} evaluation scores {score} for {b}", name(eval));
+            assert!(
+                score.abs() < MATE_THRESHOLD,
+                "{} evaluation scores {score} for {b}",
+                name(eval)
+            );
         }
     }
 }

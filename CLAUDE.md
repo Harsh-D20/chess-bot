@@ -17,6 +17,9 @@ cargo run --bin tui                  # terminal game, human vs. bot
 cargo clippy --all-targets
 cargo test                           # whole suite in a debug build, ~30s
 cargo test mate                      # only tests whose name contains "mate"
+cargo test --lib                     # unit tests, instant
+cargo test --test engine             # one file: engine ~4s, search ~20s, uci ~3s
+cargo test --test engine forces_mate_in_two -- --exact   # a single test
 
 # UCI smoke test (after 1.e4 the reply must be a Black move)
 printf 'uci\nisready\nposition startpos moves e2e4\ngo\nquit\n' | ./target/release/uci
@@ -24,6 +27,7 @@ printf 'uci\nisready\nposition startpos moves e2e4\ngo\nquit\n' | ./target/relea
 
 - There is no `default-run`, so a plain `cargo run` fails. Always pass `--bin`.
 - Test engine strength and speed with release builds only; debug builds are many times slower.
+- The code isn't rustfmt-clean (42 diffs in 8 files). Don't run `cargo fmt` as part of another change.
 - Commits use Conventional Commits with scopes: `feat(engine): …`, `fix(tui): …`, `style: …`.
 
 ## Architecture
@@ -33,7 +37,7 @@ The package is one library crate (`chess_bot`) plus two binaries in `src/bin/` t
 - `src/lib.rs`: module declarations and `pub use` re-exports only. `pick_move`, `Heuristic` and `DEFAULT_DEPTH` are re-exported at the crate root, so callers don't depend on which file defines them. Keep it that way when moving code.
 - `src/selector.rs` (private module): `Heuristic`, `pick_move`, and the random picker.
 - `src/search.rs` (`pub`): the root search `search` (`pub(crate)`), `minimax`, `quiescence_search`, `MATE_SCORE`, `MAX_PLY`, `MATE_THRESHOLD`, `DEFAULT_DEPTH`.
-- `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval`, and `piece_value` (`pub(crate)`, also used by `search.rs` for capture ordering).
+- `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval` (private), and `piece_value` (`pub(crate)`, also used by `search.rs` for capture ordering).
 - `src/bin/uci.rs` (binary `uci`): the UCI protocol loop that GUIs talk to.
 - `src/bin/tui.rs` (binary `tui`): a terminal game built on `chess::Game`.
 
@@ -44,7 +48,7 @@ Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which return
 The search is the same for every evaluation; only the score at the leaves differs. `Evaluation` is a `Copy` enum, passed by value through `search`, `minimax` and `quiescence_search`, and `Evaluation::evaluate` matches on it to call the scoring function (`Material` → `material_eval`). To add an evaluation:
 
 - Add a variant and its match arm in `eval.rs`. Nothing in the search changes.
-- Add it to `EVALUATIONS` and `name` in `tests/common/mod.rs`. `name` has no `_` arm, so the tests don't compile until you do.
+- Add it to `EVALUATIONS` and `name` in `tests/common/mod.rs`. `name` has no `_` arm, so the tests don't compile until you add it there. Nothing enforces `EVALUATIONS`: forget it and the new evaluation goes untested.
 - Every evaluation must give a mirrored position the negated score and stay below `MATE_THRESHOLD`; the tests check both.
 
 The capture ordering in quiescence uses `piece_value` directly, whatever the evaluation. That's move ordering, which changes speed but not the score, so it stays material-based. Mate and stalemate scores are rules, not evaluation, and stay in `minimax`.
@@ -66,7 +70,8 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 
 ### UCI handling (`uci.rs`)
 
-- Every `position` command rebuilds the board from scratch: `startpos` or `fen …`, then the move list. Each move is checked with `board.legal(mv)` first, because the crate's `make_move` panics when the source square is empty.
+- Every `position` command rebuilds the board from scratch: `startpos` or `fen …`, then the move list. The exception is an invalid FEN (see Known limitations). Each move is checked with `board.legal(mv)` first, because the crate's `make_move` panics when the source square is empty.
+- The search runs on the stdin loop, so nothing is read until it returns. `stop` and `setoption` aren't implemented and print `Unknown Command` to stderr.
 - stdout carries protocol messages only. Send diagnostics to stderr with `eprintln!`.
 - `go depth N` sets the search depth, clamped to `1..=MAX_DEPTH` (`MAX_DEPTH` is a const in `uci.rs`, currently 5). Without a valid `depth` (plain `go`, `go infinite`, clock times only) the search uses `DEFAULT_DEPTH`. Other `go` arguments are ignored. The `info` line reports the depth actually searched.
 - Search cost grows quickly with depth. Before raising `MAX_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position.
@@ -78,7 +83,7 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
   - `search.rs` checks the alpha-beta `minimax` against the reference search, checks the bounds it returns for narrow windows, and checks that mirroring the colors negates the score.
   - `uci.rs` runs the real binary through `env!("CARGO_BIN_EXE_uci")`.
 - Shared helpers are in `tests/common/mod.rs`: `reference_search`, seeded `random_positions`, and `mirror`. `reference_search` is the ground truth for every search test: negamax with no pruning in the main search, then its own quiescence search (negamax with alpha-beta, captures sorted most valuable victim first). The quiescence part prunes and sorts only because without that some test positions take tens of millions of positions. Keep the main search unpruned. Its signature is `reference_search(board, eval, ply, depth)`, mirroring `minimax`; it must agree with the engine when both use the same evaluation and ply. `tests/engine.rs` passes ply 1 for the root's children.
-- Tests of properties every evaluation must have loop over `EVALUATIONS`: agreement with the reference search (depths 0–2 and in `pick_move`), color symmetry of the evaluation, and finding mates. With a second evaluation in the list, these also catch search code that ignores its `eval_type` and calls `material_eval` directly; this was checked by planting that bug. Tests that expect material values (`800`, a free queen) or that test how the search passes bounds (narrow windows, depth 3, search symmetry) use `Evaluation::Material` only. Each evaluation added makes the looped tests slower, mostly `alpha_beta_matches_the_reference_search`.
+- Tests of properties every evaluation must have loop over `EVALUATIONS`: agreement with the reference search (depths 0–2 and in `pick_move`), color symmetry of the evaluation, and finding mates. With a second evaluation in the list, these also catch search code that ignores its `eval_type` and hard-codes `Evaluation::Material`; this was checked by planting that bug. Tests that expect material values (`800`, a free queen) or that test how the search passes bounds (narrow windows, depth 3, search symmetry) use `Evaluation::Material` only. Each evaluation added makes the looped tests slower, mostly `alpha_beta_matches_the_reference_search`.
 - The reference counts a capture as a move onto an enemy piece, like the engine: no en passant, no quiet promotions. If the engine's quiescence starts including either, change the reference to match.
 - `tests/engine.rs` searches at its own `DEPTH` const (3), not `DEFAULT_DEPTH`, so the suite stays fast in a debug build. UCI tests that need a deep search use a small endgame position.
 - A UCI test that only checks the `info` line's `depth` can't tell whether the search really ran at that depth; `go_depth_changes_how_deep_the_engine_searches` checks the score instead.
@@ -99,16 +104,17 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 - `Board::status()` reports only checkmate and stalemate. A `Board` has no history, so it can't detect threefold repetition or the 50-move rule. `Game::can_declare_draw()` tracks repetition.
 - `Board`'s `Display` writes the en passant field as the square of the pawn that can be captured (`d5`), not the standard target square (`d6`). Its parser accepts both.
 - `MoveGen::movegen_perft_test(&board, depth)` is the reference for a future hand-written move generator. Perft from the starting position is 20, 400, 8,902 and 197,281 at depths 1–4.
-- `MoveGen::set_iterator_mask(bitboard)` makes the generator yield moves to those squares first, e.g. captures, for move ordering.
+- `MoveGen::set_iterator_mask(bitboard)` makes the generator yield *only* moves to those squares, e.g. captures. To get the rest, set the mask to `!EMPTY` once it's exhausted.
 
 ## Testing in En Croissant
 
-The engine is registered in En Croissant as a local engine that runs `target/release/uci`, so rebuild the release binary after each change. En Croissant's engine log shows the raw UCI traffic, and it sends `position fen <starting FEN> moves …` rather than `startpos`. Analysis sends `go depth 24`, which `uci.rs` caps at `MAX_DEPTH`. Play mode ignores `info` lines. Analysis discards any `info` line without a `pv`, so the engine's evaluation only appears there once `pv` is included.
+The engine is registered in En Croissant as a local engine that runs `target/release/uci`, so rebuild the release binary after each change. En Croissant's engine log shows the raw UCI traffic, and it sends `position fen <starting FEN> moves …` rather than `startpos`. Analysis sends `go depth 24`, which `uci.rs` caps at `MAX_DEPTH`. Play mode ignores `info` lines. Analysis discards any `info` line without a `pv`, so every `info` line must include one.
 
 ## Known limitations (expected, not bugs)
 
 - **Horizon effect (what's left of it):** quiescence searches captures only. It ignores checks, quiet promotions and en passant, stands pat even when the side to move is in check, and doesn't notice a capture that gives checkmate. Before quiescence, scores swung by a pawn every move because whoever moved last grabbed a defended pawn; `pawn_grabs_at_the_horizon_are_answered` guards against that coming back.
 - **Tie-breaking:** among moves with equal scores, the first one generated wins, so the engine plays the same moves every game.
+- **Invalid FEN:** `position fen <invalid> moves …` keeps the previous board and plays the moves on it.
 
 ## Planned order of work
 

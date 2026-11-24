@@ -31,7 +31,9 @@ fn run_engine(input: &str) -> Vec<String> {
         .expect("stdin is piped")
         .write_all(input.as_bytes())
         .expect("failed to write to the engine");
-    let output = child.wait_with_output().expect("failed to wait for the engine");
+    let output = child
+        .wait_with_output()
+        .expect("failed to wait for the engine");
     String::from_utf8(output.stdout)
         .expect("output is UTF-8")
         .lines()
@@ -76,10 +78,17 @@ fn info_lines(lines: &[String]) -> Vec<&String> {
 /// The moves in the `pv` field of the engine's last `info` line. It splits on single spaces,
 /// so a doubled or trailing space shows up as an empty move and fails the test.
 fn pv_moves(lines: &[String]) -> Vec<&str> {
-    let info = info_lines(lines).pop().unwrap_or_else(|| panic!("no info line in {lines:?}"));
-    let (_, pv) = info.split_once(" pv ").unwrap_or_else(|| panic!("no pv in {info:?}"));
+    let info = info_lines(lines)
+        .pop()
+        .unwrap_or_else(|| panic!("no info line in {lines:?}"));
+    let (_, pv) = info
+        .split_once(" pv ")
+        .unwrap_or_else(|| panic!("no pv in {info:?}"));
     let moves: Vec<&str> = pv.split(' ').collect();
-    assert!(moves.iter().all(|m| !m.is_empty()), "empty move in the pv of {info:?}");
+    assert!(
+        moves.iter().all(|m| !m.is_empty()),
+        "empty move in the pv of {info:?}"
+    );
     moves
 }
 
@@ -117,14 +126,21 @@ fn accepts_the_starting_position_as_a_fen() {
     let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     let lines = run_engine(&format!("position fen {start} moves e2e4 e7e5\ngo\n"));
     let mv: ChessMove = bestmove(&lines).parse().expect("UCI move");
-    assert!(play(&["e2e4", "e7e5"]).legal(mv), "{mv} isn't legal after 1.e4 e5");
+    assert!(
+        play(&["e2e4", "e7e5"]).legal(mv),
+        "{mv} isn't legal after 1.e4 e5"
+    );
 }
 
 #[test]
 fn score_is_from_the_side_to_moves_point_of_view() {
     let white_up_a_queen = "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
-    let white_to_move = run_engine(&format!("position fen {white_up_a_queen} w KQkq - 0 1\ngo\n"));
-    let black_to_move = run_engine(&format!("position fen {white_up_a_queen} b KQkq - 0 1\ngo\n"));
+    let white_to_move = run_engine(&format!(
+        "position fen {white_up_a_queen} w KQkq - 0 1\ngo\n"
+    ));
+    let black_to_move = run_engine(&format!(
+        "position fen {white_up_a_queen} b KQkq - 0 1\ngo\n"
+    ));
     assert!(score_cp(&white_to_move) > 0, "{white_to_move:?}");
     assert!(score_cp(&black_to_move) < 0, "{black_to_move:?}");
 }
@@ -163,7 +179,11 @@ fn reports_mates_in_moves_from_the_side_to_moves_point_of_view() {
     for (fen, expected) in cases {
         let lines = run_engine(&format!("position fen {fen}\ngo depth 3\n"));
         assert_eq!(score_mate(&lines), expected, "{fen}: {lines:?}");
-        assert_eq!(info_lines(&lines).len(), 1, "one info line per search: {lines:?}");
+        assert_eq!(
+            info_lines(&lines).len(),
+            1,
+            "one info line per search: {lines:?}"
+        );
     }
 }
 
@@ -172,7 +192,11 @@ fn reports_mates_in_moves_from_the_side_to_moves_point_of_view() {
 #[test]
 fn pv_is_a_line_of_legal_moves_starting_with_bestmove() {
     let cases = [
-        ("position startpos moves e2e4".to_string(), play(&["e2e4"]), 3),
+        (
+            "position startpos moves e2e4".to_string(),
+            play(&["e2e4"]),
+            3,
+        ),
         (format!("position fen {ENDGAME}"), board(ENDGAME), 3),
         (format!("position fen {MATE_IN_TWO}"), board(MATE_IN_TWO), 4),
     ];
@@ -182,12 +206,18 @@ fn pv_is_a_line_of_legal_moves_starting_with_bestmove() {
         assert_eq!(pv[0], bestmove(&lines), "{lines:?}");
         let mut b = start;
         for mv in &pv {
-            let parsed: ChessMove = mv.parse().unwrap_or_else(|_| panic!("{mv} isn't a UCI move: {lines:?}"));
+            let parsed: ChessMove = mv
+                .parse()
+                .unwrap_or_else(|_| panic!("{mv} isn't a UCI move: {lines:?}"));
             assert!(b.legal(parsed), "{mv} isn't legal in {b}: {lines:?}");
             b = b.make_move_new(parsed);
         }
         if pv.len() != depth {
-            assert_eq!(b.status(), BoardStatus::Checkmate, "short pv that doesn't mate: {lines:?}");
+            assert_eq!(
+                b.status(),
+                BoardStatus::Checkmate,
+                "short pv that doesn't mate: {lines:?}"
+            );
         }
     }
     // Mate in two: three plies, the last one mating.
@@ -205,7 +235,13 @@ fn reported_mate_does_not_depend_on_the_depth() {
 
 #[test]
 fn go_without_a_valid_depth_uses_the_default() {
-    for go in ["go", "go infinite", "go wtime 1000 btime 1000", "go depth", "go depth abc"] {
+    for go in [
+        "go",
+        "go infinite",
+        "go wtime 1000 btime 1000",
+        "go depth",
+        "go depth abc",
+    ] {
         let lines = run_engine(&format!("position fen {ENDGAME}\n{go}\n"));
         assert_eq!(reported_depth(&lines), DEFAULT_DEPTH, "{go}: {lines:?}");
     }
@@ -216,7 +252,10 @@ fn go_depth_is_capped() {
     // En Croissant's analysis asks for depth 24, far deeper than the engine can search in time.
     let lines = run_engine(&format!("position fen {ENDGAME}\ngo depth 24\n"));
     let depth = reported_depth(&lines);
-    assert!((DEFAULT_DEPTH..24).contains(&depth), "searched to depth {depth}");
+    assert!(
+        (DEFAULT_DEPTH..24).contains(&depth),
+        "searched to depth {depth}"
+    );
     bestmove(&lines);
 }
 
@@ -225,7 +264,10 @@ fn go_depth_zero_still_returns_a_move() {
     let lines = run_engine("position startpos\ngo depth 0\n");
     assert_eq!(reported_depth(&lines), 1, "{lines:?}");
     let mv: ChessMove = bestmove(&lines).parse().expect("UCI move");
-    assert!(Board::default().legal(mv), "{mv} isn't legal from the start");
+    assert!(
+        Board::default().legal(mv),
+        "{mv} isn't legal from the start"
+    );
 }
 
 #[test]
@@ -243,7 +285,10 @@ fn ignores_unknown_commands() {
 #[test]
 fn keeps_running_after_an_illegal_move() {
     let lines = run_engine("position startpos moves e3e4\ngo\n");
-    assert!(lines.iter().any(|l| l.starts_with("bestmove ")), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("bestmove ")),
+        "{lines:?}"
+    );
 }
 
 #[test]

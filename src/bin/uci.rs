@@ -1,6 +1,9 @@
 use chess::{Board, ChessMove, Color};
 use chess_bot::{
-    DEFAULT_DEPTH, Heuristic, eval::Evaluation, pick_move, search::{MATE_SCORE, MATE_THRESHOLD, MAX_PLY, SearchResult},
+    DEFAULT_DEPTH, Heuristic,
+    eval::Evaluation,
+    pick_move,
+    search::{MATE_SCORE, MATE_THRESHOLD, MAX_PLY, SearchResult},
 };
 use std::{error::Error, io};
 
@@ -77,7 +80,12 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     .nth(1)
                     .and_then(|t| t.parse().ok());
                 let depth = requested.unwrap_or(DEFAULT_DEPTH).clamp(1, MAX_DEPTH);
-                if let Some(SearchResult { best_move, score, pv}) = pick_move(&board, HEURISTIC, depth) {
+                if let Some(SearchResult {
+                    best_move,
+                    score,
+                    pv,
+                }) = pick_move(&board, HEURISTIC, depth)
+                {
                     let pv: Vec<String> = pv.iter().map(|m| m.to_string()).collect();
                     let pv = pv.join(" ");
                     if score.abs() >= MATE_THRESHOLD {

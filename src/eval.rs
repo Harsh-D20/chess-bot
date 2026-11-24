@@ -2,7 +2,7 @@ use chess::{ALL_PIECES, Board, Color, Piece};
 
 #[derive(Clone, Copy)]
 pub enum Evaluation {
-    Material
+    Material,
 }
 
 impl Evaluation {
@@ -67,7 +67,10 @@ mod tests {
     #[test]
     fn piece_values_add_up() {
         // White: rook + knight + bishop = 1100. Black: queen = 900.
-        assert_eq!(material_eval(&board("3qk3/8/8/8/8/8/8/RNB1K3 w - - 0 1")), 200);
+        assert_eq!(
+            material_eval(&board("3qk3/8/8/8/8/8/8/RNB1K3 w - - 0 1")),
+            200
+        );
     }
 
     #[test]

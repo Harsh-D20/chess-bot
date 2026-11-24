@@ -23,8 +23,12 @@ const MATE_IN_TWO: &str = "7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
 
 /// `pick_move` searching with `eval`, failing the test if it returns no move.
 fn search(b: &Board, eval: Evaluation, depth: u32) -> SearchResult {
-    pick_move(b, Heuristic::Search(eval), depth)
-        .unwrap_or_else(|| panic!("no move returned with the {} evaluation at depth {depth} for {b}", name(eval)))
+    pick_move(b, Heuristic::Search(eval), depth).unwrap_or_else(|| {
+        panic!(
+            "no move returned with the {} evaluation at depth {depth} for {b}",
+            name(eval)
+        )
+    })
 }
 
 /// The move and score from `search`.
@@ -39,7 +43,10 @@ fn play_line(b: &Board, line: &[ChessMove]) -> Vec<Board> {
     let mut positions = vec![*b];
     for &mv in line {
         let last = *positions.last().expect("starts with b");
-        assert!(last.legal(mv), "{mv} isn't legal in {last} (line {line:?} from {b})");
+        assert!(
+            last.legal(mv),
+            "{mv} isn't legal in {last} (line {line:?} from {b})"
+        );
         positions.push(last.make_move_new(mv));
     }
     positions
@@ -61,12 +68,21 @@ fn plays_the_only_mate_in_one() {
     // The mate lands on ply 1. Scores are from White's point of view.
     let cases = [
         ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "a1a8", MATE_SCORE - 1),
-        ("r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", "a8a1", -(MATE_SCORE - 1)),
+        (
+            "r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1",
+            "a8a1",
+            -(MATE_SCORE - 1),
+        ),
     ];
     for eval in EVALUATIONS {
         for (fen, expected_move, expected_score) in cases {
             let (mv, score) = best_move(&board(fen), eval, DEPTH);
-            assert_eq!(mv.to_string(), expected_move, "{} evaluation, {fen}", name(eval));
+            assert_eq!(
+                mv.to_string(),
+                expected_move,
+                "{} evaluation, {fen}",
+                name(eval)
+            );
             assert_eq!(score, expected_score, "{} evaluation, {fen}", name(eval));
         }
     }
@@ -78,7 +94,11 @@ fn mates_instead_of_stalemating() {
     let b = board("7k/8/6K1/8/8/8/8/5Q2 w - - 0 1");
     for eval in EVALUATIONS {
         let (mv, _) = best_move(&b, eval, DEPTH);
-        assert!(gives_mate(&b, mv), "{} evaluation: {mv} doesn't mate", name(eval));
+        assert!(
+            gives_mate(&b, mv),
+            "{} evaluation: {mv} doesn't mate",
+            name(eval)
+        );
     }
 }
 
@@ -114,7 +134,12 @@ fn searches_to_the_requested_depth() {
         );
         // Once the mate is found, deeper searches give it the same score.
         for depth in 3..=4 {
-            assert_eq!(best_move(&b, eval, depth).1, MATE_SCORE - 3, "{} evaluation, depth {depth}", name(eval));
+            assert_eq!(
+                best_move(&b, eval, depth).1,
+                MATE_SCORE - 3,
+                "{} evaluation, depth {depth}",
+                name(eval)
+            );
         }
     }
 }
@@ -153,7 +178,12 @@ fn returns_no_move_when_the_game_is_over() {
     for b in [checkmated, stalemated] {
         assert_eq!(pick_move(&b, Heuristic::Random, DEPTH), None, "random, {b}");
         for eval in EVALUATIONS {
-            assert_eq!(pick_move(&b, Heuristic::Search(eval), DEPTH), None, "{} evaluation, {b}", name(eval));
+            assert_eq!(
+                pick_move(&b, Heuristic::Search(eval), DEPTH),
+                None,
+                "{} evaluation, {b}",
+                name(eval)
+            );
         }
     }
 }
@@ -212,9 +242,16 @@ fn principal_variation_is_a_legal_line_from_the_best_move() {
                 assert_eq!(result.pv.first(), Some(&result.best_move), "{context}");
                 let positions = play_line(&b, &result.pv);
                 let end = positions.last().expect("starts with b");
-                assert!(result.pv.len() <= depth as usize, "PV longer than the depth: {context}");
+                assert!(
+                    result.pv.len() <= depth as usize,
+                    "PV longer than the depth: {context}"
+                );
                 if result.pv.len() < depth as usize {
-                    assert_ne!(end.status(), BoardStatus::Ongoing, "PV stops before the depth: {context}");
+                    assert_ne!(
+                        end.status(),
+                        BoardStatus::Ongoing,
+                        "PV stops before the depth: {context}"
+                    );
                 }
             }
         }
@@ -263,7 +300,11 @@ fn principal_variation_of_a_mate_ends_in_checkmate() {
                 let plies_to_mate = (MATE_SCORE - result.score.abs()) as usize;
                 assert_eq!(result.pv.len(), plies_to_mate, "{context}: {:?}", result.pv);
                 let positions = play_line(&board(fen), &result.pv);
-                assert_eq!(positions.last().map(Board::status), Some(BoardStatus::Checkmate), "{context}");
+                assert_eq!(
+                    positions.last().map(Board::status),
+                    Some(BoardStatus::Checkmate),
+                    "{context}"
+                );
             }
         }
     }
