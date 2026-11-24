@@ -26,7 +26,7 @@ pub(crate) fn piece_value(piece: Piece) -> i32 {
 }
 
 /// Given a board, compute the material difference in the position from White's POV
-pub fn material_eval(board: &Board) -> i32 {
+fn material_eval(board: &Board) -> i32 {
     let mut white_score = 0;
     let mut black_score = 0;
     for piece in ALL_PIECES {

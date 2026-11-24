@@ -23,18 +23,21 @@ pub fn name(eval: Evaluation) -> &'static str {
 /// of view like `search::minimax`. It's written as negamax, differently from the engine on
 /// purpose, so the two are unlikely to share a bug. Every search the engine does must agree with
 /// it when both use the same evaluation.
-pub fn reference_search(board: &Board, eval: Evaluation, depth: u32) -> i32 {
-    sign(board) * negamax(board, eval, depth)
+///
+/// `ply` is how far `board` is from the root, as in `minimax`: 0 when `board` is the root,
+/// 1 for the positions after the root's moves. A checkmate scores `MATE_SCORE` minus its ply.
+pub fn reference_search(board: &Board, eval: Evaluation, ply: u32, depth: u32) -> i32 {
+    sign(board) * negamax(board, eval, ply, depth)
 }
 
 /// Scores from the side to move's point of view.
-fn negamax(board: &Board, eval: Evaluation, depth: u32) -> i32 {
+fn negamax(board: &Board, eval: Evaluation, ply: u32, depth: u32) -> i32 {
     match board.status() {
-        BoardStatus::Checkmate => -(MATE_SCORE + depth as i32),
+        BoardStatus::Checkmate => -(MATE_SCORE - ply as i32),
         BoardStatus::Stalemate => 0,
         BoardStatus::Ongoing if depth == 0 => quiesce(board, eval, -i32::MAX, i32::MAX),
         BoardStatus::Ongoing => MoveGen::new_legal(board)
-            .map(|mv| -negamax(&board.make_move_new(mv), eval, depth - 1))
+            .map(|mv| -negamax(&board.make_move_new(mv), eval, ply + 1, depth - 1))
             .max()
             .expect("an ongoing position has a legal move"),
     }

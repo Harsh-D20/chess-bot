@@ -7,7 +7,12 @@
 mod common;
 
 use chess::{Board, BoardStatus, ChessMove, Color, MoveGen, Square};
-use chess_bot::{Heuristic, eval::Evaluation, pick_move, search::MATE_SCORE};
+use chess_bot::{
+    Heuristic,
+    eval::Evaluation,
+    pick_move,
+    search::{MATE_SCORE, MATE_THRESHOLD},
+};
 use common::{EVALUATIONS, board, mirror, name, play, random_positions, reference_search};
 
 /// Deep enough for every test position below, and still fast in a debug build.
@@ -35,14 +40,16 @@ fn ongoing_positions(count: usize, seed: u64) -> impl Iterator<Item = Board> {
 
 #[test]
 fn plays_the_only_mate_in_one() {
+    // The mate lands on ply 1. Scores are from White's point of view.
     let cases = [
-        ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "a1a8"),
-        ("r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", "a8a1"),
+        ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "a1a8", MATE_SCORE - 1),
+        ("r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", "a8a1", -(MATE_SCORE - 1)),
     ];
     for eval in EVALUATIONS {
-        for (fen, expected) in cases {
-            let (mv, _) = best_move(&board(fen), eval, DEPTH);
-            assert_eq!(mv.to_string(), expected, "{} evaluation, {fen}", name(eval));
+        for (fen, expected_move, expected_score) in cases {
+            let (mv, score) = best_move(&board(fen), eval, DEPTH);
+            assert_eq!(mv.to_string(), expected_move, "{} evaluation, {fen}", name(eval));
+            assert_eq!(score, expected_score, "{} evaluation, {fen}", name(eval));
         }
     }
 }
@@ -62,8 +69,8 @@ fn forces_mate_in_two() {
     let b = board(MATE_IN_TWO);
     for eval in EVALUATIONS {
         let (mv, score) = best_move(&b, eval, DEPTH);
-        // The mate lands on the third ply, with DEPTH - 3 plies of search left.
-        assert_eq!(score, MATE_SCORE + (DEPTH - 3) as i32, "{} evaluation", name(eval));
+        // The mate lands on the third ply from the root.
+        assert_eq!(score, MATE_SCORE - 3, "{} evaluation", name(eval));
         // Whatever Black replies, White must then have a mate in one.
         let after = b.make_move_new(mv);
         for reply in MoveGen::new_legal(&after) {
@@ -83,12 +90,14 @@ fn searches_to_the_requested_depth() {
     for eval in EVALUATIONS {
         let (_, score) = best_move(&b, eval, 2);
         assert!(
-            score < MATE_SCORE,
+            score.abs() < MATE_THRESHOLD,
             "{} evaluation: depth 2 can't see a mate on the third ply, got {score}",
             name(eval)
         );
-        assert_eq!(best_move(&b, eval, 3).1, MATE_SCORE, "{} evaluation", name(eval));
-        assert_eq!(best_move(&b, eval, 4).1, MATE_SCORE + 1, "{} evaluation", name(eval));
+        // Once the mate is found, deeper searches give it the same score.
+        for depth in 3..=4 {
+            assert_eq!(best_move(&b, eval, depth).1, MATE_SCORE - 3, "{} evaluation, depth {depth}", name(eval));
+        }
     }
 }
 
@@ -151,8 +160,9 @@ fn returns_a_best_move_and_its_score() {
             for depth in 1..=2 {
                 let context = format!("{} evaluation, depth {depth}, position {b}", name(eval));
                 let (mv, score) = best_move(&b, eval, depth);
+                // The positions after the root's moves are one ply from the root.
                 let scores: Vec<(ChessMove, i32)> = MoveGen::new_legal(&b)
-                    .map(|m| (m, reference_search(&b.make_move_new(m), eval, depth - 1)))
+                    .map(|m| (m, reference_search(&b.make_move_new(m), eval, 1, depth - 1)))
                     .collect();
                 let all = scores.iter().map(|&(_, s)| s);
                 let best = match b.side_to_move() {

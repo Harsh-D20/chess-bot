@@ -7,11 +7,14 @@ use std::process::{Command, Stdio};
 use std::str::FromStr;
 
 use chess::{Board, ChessMove};
-use chess_bot::{DEFAULT_DEPTH, search::MATE_SCORE};
+use chess_bot::DEFAULT_DEPTH;
 use common::play;
 
 /// King and pawn against king: few legal moves, so even the deepest search is quick.
 const ENDGAME: &str = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
+
+/// White mates in two with the rooks; the mate lands on the third ply.
+const MATE_IN_TWO: &str = "7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
 
 /// Runs the engine with `input` on stdin and returns its stdout lines.
 /// Closing stdin ends the engine's input loop, so tests don't need to send `quit`.
@@ -60,6 +63,14 @@ fn info_value<T: FromStr>(lines: &[String], key: &str) -> T {
 
 fn score_cp(lines: &[String]) -> i32 {
     info_value(lines, "cp")
+}
+
+fn score_mate(lines: &[String]) -> i32 {
+    info_value(lines, "mate")
+}
+
+fn info_lines(lines: &[String]) -> Vec<&String> {
+    lines.iter().filter(|l| l.starts_with("info")).collect()
 }
 
 fn reported_depth(lines: &[String]) -> u32 {
@@ -118,13 +129,40 @@ fn go_depth_sets_the_search_depth() {
 
 #[test]
 fn go_depth_changes_how_deep_the_engine_searches() {
-    // White mates in two, on the third ply. Depth 2 can't see it; depth 3 sees it with no
-    // plies left over, so the score is exactly MATE_SCORE, not the default depth's MATE_SCORE + 1.
-    let mate_in_two = "position fen 7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
-    let shallow = run_engine(&format!("{mate_in_two}\ngo depth 2\n"));
-    let deep = run_engine(&format!("{mate_in_two}\ngo depth 3\n"));
-    assert!(score_cp(&shallow) < MATE_SCORE, "{shallow:?}");
-    assert_eq!(score_cp(&deep), MATE_SCORE, "{deep:?}");
+    // White mates in two, on the third ply: depth 2 can't see it, depth 3 can.
+    let shallow = run_engine(&format!("position fen {MATE_IN_TWO}\ngo depth 2\n"));
+    let deep = run_engine(&format!("position fen {MATE_IN_TWO}\ngo depth 3\n"));
+    score_cp(&shallow); // panics if the score isn't in centipawns
+    assert_eq!(score_mate(&deep), 2, "{deep:?}");
+}
+
+/// `score mate N` counts moves, not plies, from the side to move's point of view: negative
+/// when the side to move is getting mated.
+#[test]
+fn reports_mates_in_moves_from_the_side_to_moves_point_of_view() {
+    let cases = [
+        (MATE_IN_TWO, 2),
+        ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", 1),
+        // The same two positions with the colors swapped.
+        ("1r4k1/r7/8/8/8/8/8/7K b - - 0 1", 2),
+        ("r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", 1),
+        // The side to move has one legal move, then gets mated.
+        ("k7/8/1K6/8/8/8/8/7R b - - 0 1", -1),
+        ("7r/8/8/8/8/1k6/8/K7 w - - 0 1", -1),
+    ];
+    for (fen, expected) in cases {
+        let lines = run_engine(&format!("position fen {fen}\ngo depth 3\n"));
+        assert_eq!(score_mate(&lines), expected, "{fen}: {lines:?}");
+        assert_eq!(info_lines(&lines).len(), 1, "one info line per search: {lines:?}");
+    }
+}
+
+#[test]
+fn reported_mate_does_not_depend_on_the_depth() {
+    for depth in 3..=5 {
+        let lines = run_engine(&format!("position fen {MATE_IN_TWO}\ngo depth {depth}\n"));
+        assert_eq!(score_mate(&lines), 2, "depth {depth}: {lines:?}");
+    }
 }
 
 #[test]

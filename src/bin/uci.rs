@@ -1,5 +1,10 @@
 use chess::{Board, ChessMove, Color};
-use chess_bot::{DEFAULT_DEPTH, Heuristic, eval::Evaluation, pick_move};
+use chess_bot::{
+    DEFAULT_DEPTH, Heuristic,
+    eval::Evaluation,
+    pick_move,
+    search::{MATE_SCORE, MATE_THRESHOLD, MAX_PLY},
+};
 use std::{error::Error, io};
 
 // set the evaluation type for the engine
@@ -8,6 +13,7 @@ const EVAL_TYPE: Evaluation = Evaluation::Material;
 const HEURISTIC: chess_bot::Heuristic = Heuristic::Search(EVAL_TYPE);
 
 const MAX_DEPTH: u32 = 5;
+const _: () = assert!(MAX_DEPTH <= MAX_PLY);
 
 pub fn main() -> Result<(), Box<dyn Error>> {
     let mut board = Board::default();
@@ -75,15 +81,27 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     .and_then(|t| t.parse().ok());
                 let depth = requested.unwrap_or(DEFAULT_DEPTH).clamp(1, MAX_DEPTH);
                 if let Some((mv, score)) = pick_move(&board, HEURISTIC, depth) {
-                    println!(
-                        "info depth {} score cp {} pv {}",
-                        depth,
-                        match board.side_to_move() {
-                            Color::White => score,
-                            Color::Black => -score,
-                        },
-                        mv
-                    );
+                    if score.abs() >= MATE_THRESHOLD {
+                        println!(
+                            "info depth {} score mate {} pv {}",
+                            depth,
+                            match board.side_to_move() {
+                                Color::White => score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
+                                Color::Black => -score.signum() * ((MATE_SCORE - score.abs() + 1) / 2),
+                            },
+                            mv
+                        )
+                    } else {
+                        println!(
+                            "info depth {} score cp {} pv {}",
+                            depth,
+                            match board.side_to_move() {
+                                Color::White => score,
+                                Color::Black => -score,
+                            },
+                            mv
+                        );
+                    }
                     println!("bestmove {mv}");
                 } else {
                     // no legal move found

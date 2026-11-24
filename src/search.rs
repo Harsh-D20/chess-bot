@@ -11,9 +11,12 @@ use crate::eval::{Evaluation, piece_value};
 /// minimax default depth
 pub const DEFAULT_DEPTH: u32 = 5;
 
-// define mate as +/- 100,000 for now
-// TODO: update to M notation
+// define mate as +/- 100,000
 pub const MATE_SCORE: i32 = 100_000;
+/// maximum distance from search root
+pub const MAX_PLY: u32 = 128;
+/// score required to mate
+pub const MATE_THRESHOLD: i32 = MATE_SCORE - (MAX_PLY as i32);
 
 /// given a board, returns the best move as determined by the eval_type
 pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option<(ChessMove, i32)> {
@@ -25,7 +28,7 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
         },
     );
     for legal_move in MoveGen::new_legal(board) {
-        let move_score = minimax(&board.make_move_new(legal_move), eval_type, depth.saturating_sub(1), i32::MIN, i32::MAX);
+        let move_score = minimax(&board.make_move_new(legal_move), eval_type, 1, depth.saturating_sub(1), i32::MIN, i32::MAX);
 
         let is_improved_score = match board.side_to_move() {
             White => move_score > best_move.1,
@@ -41,8 +44,8 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
 
 /// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
 ///
-/// Checkmate scores +/- (score + remaining depth) to prioritize faster checkmates.
-pub fn minimax(board: &Board, eval_type: Evaluation, depth: u32, mut alpha: i32, mut beta: i32) -> i32 {
+/// Checkmate scores +/- (MATE_SCORE - ply) to prioritize faster checkmates.
+pub fn minimax(board: &Board, eval_type: Evaluation, ply: u32, depth: u32, mut alpha: i32, mut beta: i32) -> i32 {
     match board.status() {
         Ongoing => {
             if depth == 0 {
@@ -53,7 +56,7 @@ pub fn minimax(board: &Board, eval_type: Evaluation, depth: u32, mut alpha: i32,
                 let mut score = i32::MIN;
                 for legal_move in MoveGen::new_legal(board) {
                     let pos_eval =
-                        minimax(&board.make_move_new(legal_move), eval_type, depth - 1, alpha, beta);
+                        minimax(&board.make_move_new(legal_move), eval_type, ply + 1, depth - 1, alpha, beta);
                     score = score.max(pos_eval);
                     alpha = alpha.max(pos_eval);
                     if beta <= alpha {
@@ -66,7 +69,7 @@ pub fn minimax(board: &Board, eval_type: Evaluation, depth: u32, mut alpha: i32,
                 let mut score = i32::MAX;
                 for legal_move in MoveGen::new_legal(board) {
                     let pos_eval =
-                        minimax(&board.make_move_new(legal_move), eval_type, depth - 1, alpha, beta);
+                        minimax(&board.make_move_new(legal_move), eval_type, ply + 1, depth - 1, alpha, beta);
                     score = score.min(pos_eval);
                     beta = beta.min(pos_eval);
                     if beta <= alpha {
@@ -77,10 +80,10 @@ pub fn minimax(board: &Board, eval_type: Evaluation, depth: u32, mut alpha: i32,
             }
         }
         Stalemate => 0,
-        // More depth left means the mate came sooner, so it scores further from 0.
+        // Lower ply means the mate came sooner, so it scores further from 0.
         Checkmate => match board.side_to_move() {
-            White => -(MATE_SCORE + depth as i32),
-            Black => MATE_SCORE + depth as i32,
+            White => -(MATE_SCORE - (ply as i32)),
+            Black => MATE_SCORE - (ply as i32),
         },
     }
 }
@@ -143,9 +146,10 @@ mod tests {
         })
     }
 
-    /// Searches with the material evaluation and the full window, which gives the exact score.
+    /// Searches `b` as the root (ply 0) with the material evaluation and the full window,
+    /// which gives the exact score.
     fn full_search(b: &Board, depth: u32) -> i32 {
-        minimax(b, Evaluation::Material, depth, i32::MIN, i32::MAX)
+        minimax(b, Evaluation::Material, 0, depth, i32::MIN, i32::MAX)
     }
 
     /// White mates with Ra8, the only mating move.
@@ -168,14 +172,42 @@ mod tests {
         }
     }
 
+    /// Fool's mate: White is checkmated.
+    fn white_mated() -> Board {
+        play(&["f2f3", "e7e5", "g2g4", "d8h4"])
+    }
+
+    /// Scholar's mate: Black is checkmated.
+    fn black_mated() -> Board {
+        play(&["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"])
+    }
+
     #[test]
     fn checkmated_side_loses() {
-        let white_mated = play(&["f2f3", "e7e5", "g2g4", "d8h4"]);
-        let black_mated = play(&["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"]);
+        // Checkmated at the root, zero plies away: the full mate score, whatever the depth.
         for depth in 0..=3 {
-            assert_eq!(full_search(&white_mated, depth), -(MATE_SCORE + depth as i32));
-            assert_eq!(full_search(&black_mated, depth), MATE_SCORE + depth as i32);
+            assert_eq!(full_search(&white_mated(), depth), -MATE_SCORE, "depth {depth}");
+            assert_eq!(full_search(&black_mated(), depth), MATE_SCORE, "depth {depth}");
         }
+    }
+
+    #[test]
+    fn mates_score_their_distance_from_the_root() {
+        for ply in [0, 1, 5, MAX_PLY] {
+            let mated = |b: &Board| minimax(b, Evaluation::Material, ply, 0, i32::MIN, i32::MAX);
+            let expected = MATE_SCORE - ply as i32;
+            assert_eq!(mated(&white_mated()), -expected, "ply {ply}");
+            assert_eq!(mated(&black_mated()), expected, "ply {ply}");
+        }
+        // Searched from ply 2, the mate in one lands on ply 3.
+        let from_ply_two = minimax(&board(MATE_IN_ONE), Evaluation::Material, 2, 1, i32::MIN, i32::MAX);
+        assert_eq!(from_ply_two, MATE_SCORE - 3);
+    }
+
+    #[test]
+    fn even_the_deepest_mate_reaches_the_threshold() {
+        let at_max_ply = minimax(&black_mated(), Evaluation::Material, MAX_PLY, 0, i32::MIN, i32::MAX);
+        assert_eq!(at_max_ply, MATE_THRESHOLD);
     }
 
     #[test]
@@ -190,15 +222,26 @@ mod tests {
     #[test]
     fn mate_on_the_last_ply_is_seen() {
         // The mate lands at depth 0, so the status must be checked before the depth cutoff.
-        assert_eq!(full_search(&board(MATE_IN_ONE), 1), MATE_SCORE);
+        assert_eq!(full_search(&board(MATE_IN_ONE), 1), MATE_SCORE - 1);
     }
 
     #[test]
     fn faster_mates_score_higher() {
+        // Mate in one lands on ply 1, mate in two on ply 3.
         let mate_in_one = full_search(&board(MATE_IN_ONE), 3);
         let mate_in_two = full_search(&board(MATE_IN_TWO), 3);
-        assert_eq!(mate_in_one, MATE_SCORE + 2);
-        assert_eq!(mate_in_two, MATE_SCORE);
+        assert_eq!(mate_in_one, MATE_SCORE - 1);
+        assert_eq!(mate_in_two, MATE_SCORE - 3);
+    }
+
+    #[test]
+    fn mate_scores_do_not_depend_on_the_depth() {
+        for depth in 1..=4 {
+            assert_eq!(full_search(&board(MATE_IN_ONE), depth), MATE_SCORE - 1, "depth {depth}");
+        }
+        for depth in 3..=4 {
+            assert_eq!(full_search(&board(MATE_IN_TWO), depth), MATE_SCORE - 3, "depth {depth}");
+        }
     }
 
     #[test]

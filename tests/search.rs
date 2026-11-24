@@ -1,16 +1,19 @@
 //! Checks the alpha-beta search against the plain reference search, checks how it behaves
-//! with narrow windows, and checks that every evaluation, and the search, treat both colors
-//! the same.
+//! with narrow windows, checks that every evaluation, and the search, treat both colors
+//! the same, and checks that no evaluation can be mistaken for a mate.
 
 mod common;
 
 use chess::Board;
-use chess_bot::{eval::Evaluation, search::minimax};
+use chess_bot::{
+    eval::Evaluation,
+    search::{MATE_THRESHOLD, minimax},
+};
 use common::{EVALUATIONS, mirror, name, random_positions, reference_search};
 
-/// `minimax` with the full window, which must give the exact score.
+/// `minimax` from the root (ply 0) with the full window, which must give the exact score.
 fn full_search(b: &Board, eval: Evaluation, depth: u32) -> i32 {
-    minimax(b, eval, depth, i32::MIN, i32::MAX)
+    minimax(b, eval, 0, depth, i32::MIN, i32::MAX)
 }
 
 /// Runs for every evaluation: besides checking each one, this catches a search that ignores
@@ -22,7 +25,7 @@ fn alpha_beta_matches_the_reference_search() {
             for depth in 0..=2 {
                 assert_eq!(
                     full_search(&b, eval, depth),
-                    reference_search(&b, eval, depth),
+                    reference_search(&b, eval, 0, depth),
                     "{} evaluation, depth {depth}, position {b}",
                     name(eval)
                 );
@@ -39,7 +42,7 @@ fn alpha_beta_matches_the_reference_search_deeper() {
     // one evaluation, since this tests how the bounds are passed, not the evaluation.
     let eval = Evaluation::Material;
     for b in random_positions(6, 10) {
-        assert_eq!(full_search(&b, eval, 3), reference_search(&b, eval, 3), "{b}");
+        assert_eq!(full_search(&b, eval, 3), reference_search(&b, eval, 0, 3), "{b}");
     }
 }
 
@@ -64,7 +67,7 @@ fn narrow_windows_give_the_exact_score_or_a_bound() {
                 (exact + 1, exact + 100),
             ];
             for (alpha, beta) in windows {
-                let result = minimax(&b, eval, depth, alpha, beta);
+                let result = minimax(&b, eval, 0, depth, alpha, beta);
                 let context = format!("window ({alpha}, {beta}), exact {exact}, got {result}, depth {depth}, position {b}");
                 if exact <= alpha {
                     assert!(exact <= result && result <= alpha, "fail low: {context}");
@@ -95,6 +98,21 @@ fn every_evaluation_treats_both_colors_the_same() {
                 "{} evaluation, position {b}",
                 name(eval)
             );
+        }
+    }
+}
+
+/// Scores at least `MATE_THRESHOLD` from 0 are reported as mates, so no evaluation may get
+/// that far. The most material one side can have is nine queens (eight of them promoted),
+/// two rooks, two bishops and two knights, against a bare king.
+#[test]
+fn no_evaluation_can_be_mistaken_for_a_mate() {
+    let most_material = common::board("QQQQQQQQ/QRRBBNNK/8/8/8/8/8/k7 b - - 0 1");
+    assert_eq!(Evaluation::Material.evaluate(&most_material), 10_300);
+    for eval in EVALUATIONS {
+        for b in [most_material, mirror(&most_material)] {
+            let score = eval.evaluate(&b);
+            assert!(score.abs() < MATE_THRESHOLD, "{} evaluation scores {score} for {b}", name(eval));
         }
     }
 }
