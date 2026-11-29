@@ -29,7 +29,7 @@ pub struct SearchQuery<'a> {
     pub board: &'a Board,
 }
 
-/// struct returned by search function 
+/// struct returned by search function
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResult {
     pub score: i32,
