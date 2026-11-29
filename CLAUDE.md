@@ -38,10 +38,10 @@ The package is one library crate (`chess_bot`) plus two binaries in `src/bin/` t
 - `src/selector.rs` (private module): `Heuristic`, `pick_move`, and the random picker.
 - `src/search.rs` (`pub`): the root search `search` (`pub(crate)`), `minimax` and its argument struct `SearchQuery`, `search_children` (private), `SearchResult`, `quiescence_search` (private), `MATE_SCORE`, `MAX_PLY`, `MATE_THRESHOLD`, `DEFAULT_DEPTH`.
 - `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval` (private), and `piece_value` (`pub(crate)`, also used by `search.rs` for capture ordering).
-- `src/bin/uci.rs` (binary `uci`): the UCI protocol loop that GUIs talk to. `get_board_from_position` and `parse_fen` turn a `position` command into a board.
+- `src/bin/uci.rs` (binary `uci`): the UCI protocol loop that GUIs talk to. `parse_board_from_position` and `parse_fen` turn a `position` command into a board. Both take `&mut impl Iterator<Item = &str>`, so they work on `split_whitespace()` or on an array of tokens.
 - `src/bin/tui.rs` (binary `tui`): a terminal game built on `chess::Game`.
 
-Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which returns `Option<SearchResult>`, or `None` when the side to move has no legal move. `SearchResult` (in `search.rs`, derives `Debug, Clone, PartialEq`) has `best_move`, `score` and `pv`, the principal variation, with `pv[0] == best_move`. `Heuristic::Random` reports a score of 0 and `pv: vec![best_move]`. Depth 0 searches like depth 1 (`saturating_sub`). `DEFAULT_DEPTH` is 5. `Heuristic::Search(eval)` calls the root `search`, which calls `search::minimax(SearchQuery { board, eval_type, ply, depth, alpha, beta })` on the position after each root move, with the best score so far as a bound. `minimax` scores checkmate, stalemate and depth 0 itself, and otherwise calls `search_children`, which calls `minimax` on the position after each legal move, with fail-soft alpha-beta pruning. Both return `(score, line)`: the best line from `board` down. `search_children` needs `depth > 0` (it has a `debug_assert!`) and a legal move, so only `minimax` should call it. It must not call itself: that skips those checks and `depth - 1` underflows (this happened once). A node replaces its line only when a move strictly improves its score, putting that move in front of the child's line; the root does the same for the full PV. Checkmate, stalemate and depth 0 return an empty line, so the PV stops at the search depth even when the score depends on captures quiescence played after it. At depth 0 `minimax` calls `quiescence_search`, which searches captures only (most valuable victim first, then least valuable attacker), lets the side to move stand pat on `eval_type.evaluate(board)`, and prunes with the same bounds. `uci.rs` chooses the evaluation and heuristic with its `EVAL_TYPE` and `HEURISTIC` consts; `tui.rs` uses `Evaluation::Material`.
+Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which returns `Option<SearchResult>`, or `None` when the side to move has no legal move. `SearchResult` (in `search.rs`) has `best_move`, `score` and `pv`, the principal variation, with `pv[0] == best_move`. `Heuristic::Random` reports a score of 0 and `pv: vec![best_move]`. Depth 0 searches like depth 1 (`saturating_sub`). `DEFAULT_DEPTH` is 5. `Heuristic::Search(eval)` calls the root `search`, which calls `search::minimax(SearchQuery { board, eval_type, ply, depth, alpha, beta })` on the position after each root move, with the best score so far as a bound. `minimax` scores checkmate, stalemate and depth 0 itself, and otherwise calls `search_children`, which calls `minimax` on the position after each legal move, with fail-soft alpha-beta pruning. Both return `(score, line)`: the best line from `board` down. `search_children` needs `depth > 0` (it has a `debug_assert!`) and a legal move, so only `minimax` should call it. It must not call itself: that skips those checks and `depth - 1` underflows (this happened once). A node replaces its line only when a move strictly improves its score, putting that move in front of the child's line; the root does the same for the full PV. Checkmate, stalemate and depth 0 return an empty line, so the PV stops at the search depth even when the score depends on captures quiescence played after it. At depth 0 `minimax` calls `quiescence_search`, which searches captures only (most valuable victim first, then least valuable attacker), lets the side to move stand pat on `eval_type.evaluate(board)`, and prunes with the same bounds. `uci.rs` chooses the evaluation and heuristic with its `EVAL_TYPE` and `HEURISTIC` consts; `tui.rs` uses `Evaluation::Material`.
 
 ### Evaluations
 
@@ -65,6 +65,17 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 - The `info` line's `pv` field is the whole PV, UCI moves joined by single spaces. A doubled or trailing space can break GUIs that split on `' '`; `pv_is_a_line_of_legal_moves_starting_with_bestmove` checks for it.
 - Mates go out as `score mate N` instead of `cp`: `N` counts moves, not plies (`(plies + 1) / 2`), from the side to move's point of view, and is negative when the side to move is getting mated. GUIs display it as M2 or #2. Exactly one `info` line is printed per `go`, because GUIs keep the last one.
 
+### Code conventions
+
+The code went through several idiom reviews (`cargo clippy -- -W clippy::pedantic` plus reading). Keep new code in the same style:
+
+- Public types derive `Debug`, and plain-data ones also `Clone, Copy, PartialEq, Eq` where the fields allow. `SearchResult` holds a `Vec`, so it has no `Copy`; `SearchQuery` currently derives only `Debug, Clone, Copy`.
+- `pick_move`, `minimax` and `Evaluation::evaluate` are `#[must_use]`. Put it on new functions whose result is the whole point: ignored return values (`make_move_new`, a bare `Board::default();`) are this project's most repeated bug.
+- Doc comments start with a capitalized summary ("Returns…", "Scores…"), put code in backticks, and say when an `Option` is `None`. Plain comments explain why, not what the next line does.
+- Error messages on stderr are lowercase with no trailing punctuation (`illegal move: e2e4`).
+- Prefer `?` with `map_err` to nested `match`, `let … else` for early exits, `match` as an expression over `let x;` plus assignment, and iterating arrays by value (`for f in ALL_FILES`).
+- The remaining `pedantic` hints are `as i32` casts on piece counts and `ply`, which can't overflow. They're left as they are on purpose.
+
 ### Boards are copy-make
 
 `chess::Board` is `Copy`. `board.make_move_new(mv)` returns a **new** board and leaves `board` unchanged. The method isn't `#[must_use]`, so calling it without using the result does nothing and gives no warning; this bug has already happened twice in this project. `SearchQuery { board, … }` has a similar trap: the field shorthand passes the parent board and compiles without a warning, so every move gets the same score (this happened once, in the root search). Write `board: &board.make_move_new(mv)`. `make_move(&self, m, &mut result)` doesn't change `self` either. There is no make/unmake: to "undo" a move, use the previous board.
@@ -72,12 +83,12 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 ### UCI handling (`uci.rs`)
 
 - Every `position` command rebuilds the board from scratch: `startpos` or `fen …`, then the move list. Each move is checked with `board.legal(mv)` first, because the crate's `make_move` panics when the source square is empty.
-- `get_board_from_position` and `parse_fen` return `Result<Board, String>`. Any error (unknown keyword, unusable FEN, wrong number of kings, illegal or unreadable move) goes to stderr, and the board resets to the starting position, so the rest of the command, including its moves, is ignored. The engine never exits on bad input. Don't use `?` on these results in `main`: it would end the engine.
+- `parse_board_from_position` and `parse_fen` return `Result<Board, String>`. Any error (unknown keyword, unusable FEN, wrong number of kings, illegal or unreadable move) goes to stderr, and the board resets to the starting position, so the rest of the command, including its moves, is ignored. The engine never exits on bad input. Don't use `?` on these results in `main`: it would end the engine.
 - `parse_fen` counts the kings on a `BoardBuilder` before calling `Board::try_from`, because of the crate's out-of-bounds read (see the `chess` crate gotchas). It must `return` its error: a bare `Board::default();` there does nothing, and this has happened once.
-- The search runs on the stdin loop, so nothing is read until it returns. `stop` and `setoption` aren't implemented and print `Unknown Command` to stderr.
+- The search runs on the stdin loop, so nothing is read until it returns. `stop` and `setoption` aren't implemented and print `unknown command` to stderr.
 - stdout carries protocol messages only. Send diagnostics to stderr with `eprintln!`.
 - `go depth N` sets the search depth, clamped to `1..=MAX_DEPTH` (`MAX_DEPTH` is a const in `uci.rs`, currently 5). Without a valid `depth` (plain `go`, `go infinite`, clock times only) the search uses `DEFAULT_DEPTH`. Other `go` arguments are ignored. The `info` line reports the depth actually searched.
-- Search cost grows quickly with depth. Before raising `MAX_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position.
+- Search cost grows quickly with depth. Before raising `MAX_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position. At depth 5 in release, the reply to 1.e4 takes about 0.2s, but Kiwipete takes 1.6s (15.8M nodes).
 
 ## Tests
 
@@ -96,6 +107,23 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 - Positions from random play are tactical (many pieces under attack), so they're expensive for quiescence. Without the capture ordering, a single depth-2 search took seconds even in release and the debug suite took many minutes; if the suite suddenly gets slow, check the ordering first.
 - The tests check that scores are correct, not that pruning happens. A change that disables pruning (for example, Black updating `alpha` instead of `beta`, or the root passing the full window) still passes them. Only node counts or timings would show it.
 
+## Reviewing the user's changes
+
+The user writes a step and asks "check my X". Run it rather than only reading it:
+
+- **Run the tests and real positions.** Run the suite, then the binary on concrete positions (mate in one, a free queen, after 1.e4), and give the expected and actual output.
+- **Compare against the last commit.** Until the engine has its own node counter, compare search changes in a scratch directory. Unpack `git archive HEAD` and the working tree as two path dependencies with renamed packages, add an `AtomicU64` counter bumped in `minimax` and `quiescence_search`, and compare `pick_move` on about 300 seeded random positions (depths 1–3). Also compare node counts on fixed positions: the start, after 1.e4, the Italian `r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 1` and Kiwipete `r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1`. A refactor must give identical results *and* identical node counts. With root bounds, `pick_move` with `Evaluation::Material` counts these nodes (calls to `minimax` plus `quiescence_search`):
+
+  | Position   | Depth 4 | Depth 5    |
+  |------------|---------|------------|
+  | Start      | 2,881   | 26,686     |
+  | After 1.e4 | 8,939   | 68,842     |
+  | Italian    | 93,626  | 679,788    |
+  | Kiwipete   | 680,566 | 15,841,482 |
+
+- **Plant bugs to test the tests.** Plant each likely bug in a scratch copy and check that some test fails. Give each scratch copy its own `CARGO_TARGET_DIR`: a shared one once let cargo reuse a stale build, so a "fixed" run silently tested the old code.
+- **Keep runs short.** Run in the foreground with a time limit (macOS has no `timeout`; use `perl -e 'alarm N; exec @ARGV' cmd`), and delete scratch copies afterwards.
+
 ## `chess` crate gotchas
 
 - `chess::Error` is built on the `failure` crate. It implements `Display` but **not** `std::error::Error`, so `?` can't convert it into `Box<dyn Error>`.
@@ -110,6 +138,10 @@ The capture ordering in quiescence uses `piece_value` directly, whatever the eva
 - `Board`'s `Display` writes the en passant field as the square of the pawn that can be captured (`d5`), not the standard target square (`d6`). Its parser accepts both.
 - `MoveGen::movegen_perft_test(&board, depth)` is the reference for a future hand-written move generator. Perft from the starting position is 20, 400, 8,902 and 197,281 at depths 1–4.
 - `MoveGen::set_iterator_mask(bitboard)` makes the generator yield *only* moves to those squares, e.g. captures. To get the rest, set the mask to `!EMPTY` once it's exhausted.
+
+## `rand` 0.10 gotchas
+
+Most examples online are for rand 0.8, whose names no longer work. In 0.10, `rand::rng()` replaces `thread_rng()`, and `rand::Rng` is the core trait (the old `RngCore`). The helper methods are on `RngExt`: `random_range`, not `gen_range` (`gen` is a reserved keyword in edition 2024). This project uses `IteratorRandom::choose` for a random legal move and `StdRng::seed_from_u64` for the seeded test positions. The `chess` crate's rand 0.7.3 is only a build dependency, used by its build script, so the two versions never interact.
 
 ## Testing in En Croissant
 
