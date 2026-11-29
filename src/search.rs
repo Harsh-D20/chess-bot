@@ -8,18 +8,22 @@ use chess::{
 
 use crate::eval::{Evaluation, piece_value};
 
-/// minimax default depth
+/// The search depth in plies when the caller doesn't ask for one.
 pub const DEFAULT_DEPTH: u32 = 5;
 
-// define mate as +/- 100,000
+/// The size of a checkmate score. A checkmate `ply` plies from the root scores
+/// `MATE_SCORE - ply` when White mates and `-(MATE_SCORE - ply)` when Black mates.
 pub const MATE_SCORE: i32 = 100_000;
-/// maximum distance from search root
+/// The furthest any searched position can be from the root, in plies.
 pub const MAX_PLY: u32 = 128;
-/// score required to mate
+/// Scores at least this far from 0 are checkmates, `MATE_SCORE - score.abs()` plies away.
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - (MAX_PLY as i32);
 
-/// struct to pass in a query for the search function
-#[derive(Clone, Copy)]
+/// The arguments to [`minimax`].
+///
+/// `ply` is how far `board` is from the root (0 for the root), and `depth` is how many more
+/// plies to search before quiescence takes over. `alpha` and `beta` are the search window.
+#[derive(Debug, Clone, Copy)]
 pub struct SearchQuery<'a> {
     pub eval_type: Evaluation,
     pub ply: u32,
@@ -29,30 +33,31 @@ pub struct SearchQuery<'a> {
     pub board: &'a Board,
 }
 
-/// struct returned by search function
-#[derive(Debug, Clone, PartialEq)]
+/// A chosen move, its score in centipawns from White's point of view, and the principal
+/// variation (`pv`), which starts with `best_move`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
     pub score: i32,
     pub best_move: ChessMove,
     pub pv: Vec<ChessMove>,
 }
 
-/// given a board, returns the best move as determined by the eval_type
+/// Searches every legal move from `board` to `depth` plies (0 searches like 1) and returns the
+/// best one, or `None` when the side to move has no legal move. Later moves are searched with
+/// the best score so far as a bound.
 pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option<SearchResult> {
-    // init best move
-    let mut best_move = (
-        None,
-        match board.side_to_move() {
-            White => i32::MIN,
-            Black => i32::MAX,
-        },
-    );
+    let side_to_move = board.side_to_move();
+    let mut best_move = None;
+    let mut best_score = match side_to_move {
+        White => i32::MIN,
+        Black => i32::MAX,
+    };
     let mut best_pv = Vec::new();
-    // for each legal move, calculate the contiuation, replace the best move and best pv if needed
+    // for each legal move, calculate the continuation, replace the best move and best pv if needed
     for legal_move in MoveGen::new_legal(board) {
-        let (alpha, beta) = match board.side_to_move() {
-            White => (best_move.1, i32::MAX),
-            Black => (i32::MIN, best_move.1),
+        let (alpha, beta) = match side_to_move {
+            White => (best_score, i32::MAX),
+            Black => (i32::MIN, best_score),
         };
         let query = SearchQuery {
             board: &board.make_move_new(legal_move),
@@ -65,29 +70,34 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
 
         let (move_score, pv) = minimax(query);
 
-        let is_improved_score = match board.side_to_move() {
-            White => move_score > best_move.1,
-            Black => move_score < best_move.1,
+        let is_improved_score = match side_to_move {
+            White => move_score > best_score,
+            Black => move_score < best_score,
         };
 
         if is_improved_score {
-            best_move = (Some(legal_move), move_score);
+            best_move = Some(legal_move);
+            best_score = move_score;
             // note that pv is the continuation after making legal_move
             best_pv = vec![legal_move];
             best_pv.extend(pv);
         }
     }
-    // return the result if a best move was found
-    best_move.0.map(|mv| SearchResult {
+    best_move.map(|mv| SearchResult {
         best_move: mv,
-        score: best_move.1,
+        score: best_score,
         pv: best_pv,
     })
 }
 
-/// Scores 'board' by DFS with 'depth' in centipawns from White's POV.
+/// Scores `query.board` in centipawns from White's point of view, and returns the best line
+/// from it.
 ///
-/// Checkmate scores +/- (MATE_SCORE - ply) to prioritize faster checkmates.
+/// Searches `query.depth` plies with alpha-beta pruning, then captures only. A checkmate scores
+/// `±(MATE_SCORE - query.ply)`, so faster mates score further from 0. The score is exact only
+/// with the full window (`i32::MIN`, `i32::MAX`); a score outside a narrower window is a bound.
+/// The line is empty when the game is over or `query.depth` is 0.
+#[must_use]
 pub fn minimax(query: SearchQuery) -> (i32, Vec<ChessMove>) {
     let SearchQuery { board, .. } = query;
     match board.status() {
@@ -100,7 +110,7 @@ pub fn minimax(query: SearchQuery) -> (i32, Vec<ChessMove>) {
         Ongoing => {
             if query.depth == 0 {
                 return (
-                    // ? quiescence search has no pv, what happens to pre-computed pv from earlier calls?
+                    // note: quiescence search returns only a score, not a pv
                     quiescence_search(board, query.eval_type, query.alpha, query.beta),
                     Vec::new(),
                 );
@@ -110,7 +120,8 @@ pub fn minimax(query: SearchQuery) -> (i32, Vec<ChessMove>) {
     }
 }
 
-/// standard minimax with alpha-beta pruning
+/// Searches every legal move from `board` with [`minimax`] and returns the best score and line,
+/// with alpha-beta pruning. Only [`minimax`] calls it: it needs `depth > 0` and a legal move.
 fn search_children(
     SearchQuery {
         board,
@@ -172,52 +183,49 @@ fn search_children(
     }
 }
 
-/// run this search while captures can still be made
+/// Scores `board` from White's point of view by searching only captures, most valuable victim
+/// first. At each position the side to move can also stand pat: stop capturing and take the
+/// static evaluation.
 fn quiescence_search(board: &Board, eval_type: Evaluation, mut alpha: i32, mut beta: i32) -> i32 {
     let mut best_eval = eval_type.evaluate(board);
-    if board.side_to_move() == White {
+    let side = board.side_to_move();
+    if side == White {
         if best_eval >= beta {
             return best_eval;
-        } else {
-            alpha = alpha.max(best_eval);
         }
+        alpha = alpha.max(best_eval);
     } else {
         if best_eval <= alpha {
             return best_eval;
-        } else {
-            beta = beta.min(best_eval);
         }
+        beta = beta.min(best_eval);
     }
-    // legal moves -> moves that capture a piece
-    let mut capture_moves: Vec<chess::ChessMove> = MoveGen::new_legal(board)
-        .filter(|mv| board.piece_on(mv.get_dest()).is_some())
+    // legal moves filtered to moves that capture a piece
+    let mut capture_moves: Vec<_> = MoveGen::new_legal(board)
+        .filter_map(|mv| {
+            let victim = board.piece_on(mv.get_dest())?;
+            let attacker = board.piece_on(mv.get_source())?;
+            Some((mv, victim, attacker))
+        })
         .collect();
-    // sort by (most valuable victim, least valuable attacker)
-    capture_moves.sort_by_key(|mv| {
-        (
-            // unwraps will not panic since the moves have already been verified to be `Some`
-            -piece_value(board.piece_on(mv.get_dest()).unwrap()),
-            piece_value(board.piece_on(mv.get_source()).unwrap()),
-        )
-    });
+    // sorted by most valuable victim and least valuable attacker
+    capture_moves
+        .sort_by_key(|&(_, victim, attacker)| (-piece_value(victim), piece_value(attacker)));
+
     // quiescence search recurse with alpha-beta pruning
-    for mv in capture_moves {
+    for (mv, _, _) in capture_moves {
         let eval = quiescence_search(&board.make_move_new(mv), eval_type, alpha, beta);
-        if board.side_to_move() == White {
+        if side == White {
             best_eval = best_eval.max(eval);
             alpha = alpha.max(eval);
-            if beta <= alpha {
-                return best_eval;
-            }
         } else {
             best_eval = best_eval.min(eval);
             beta = beta.min(eval);
-            if beta <= alpha {
-                return best_eval;
-            }
+        }
+        if beta <= alpha {
+            return best_eval;
         }
     }
-    // ? Again, not returning pv
     best_eval
 }
 

@@ -1,41 +1,39 @@
 use chess::{ALL_PIECES, Board, Color, Piece};
 
-#[derive(Clone, Copy)]
+/// How positions are scored at the leaves of the search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evaluation {
     Material,
 }
 
 impl Evaluation {
+    /// Scores `board` in centipawns from White's point of view.
+    #[must_use]
     pub fn evaluate(self, board: &Board) -> i32 {
         match self {
-            Evaluation::Material => material_eval(board),
+            Self::Material => material_eval(board),
         }
     }
 }
 
-/// maps the piece to its value in centipawns
-pub(crate) fn piece_value(piece: Piece) -> i32 {
+/// The value of `piece` in centipawns. The king is 0, since it's never captured.
+pub(crate) const fn piece_value(piece: Piece) -> i32 {
     match piece {
         Piece::Pawn => 100,
-        Piece::Knight => 300,
-        Piece::Bishop => 300,
+        Piece::Knight | Piece::Bishop => 300,
         Piece::Rook => 500,
         Piece::Queen => 900,
         Piece::King => 0,
     }
 }
 
-/// Given a board, compute the material difference in the position from White's POV
+/// White's material minus Black's, in centipawns.
 fn material_eval(board: &Board) -> i32 {
-    let mut white_score = 0;
-    let mut black_score = 0;
-    for piece in ALL_PIECES {
-        let num_white_pieces = (*board.pieces(piece) & board.color_combined(Color::White)).popcnt();
-        let num_black_pieces = (*board.pieces(piece) & board.color_combined(Color::Black)).popcnt();
-        white_score += num_white_pieces as i32 * piece_value(piece);
-        black_score += num_black_pieces as i32 * piece_value(piece);
-    }
-    white_score - black_score
+    let count = |piece, color| (*board.pieces(piece) & board.color_combined(color)).popcnt() as i32;
+    ALL_PIECES
+        .into_iter()
+        .map(|p| (count(p, Color::White) - count(p, Color::Black)) * piece_value(p))
+        .sum()
 }
 
 #[cfg(test)]
