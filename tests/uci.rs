@@ -282,13 +282,71 @@ fn ignores_unknown_commands() {
     assert_eq!(lines, ["readyok"]);
 }
 
-#[test]
-fn keeps_running_after_an_illegal_move() {
-    let lines = run_engine("position startpos moves e3e4\ngo\n");
+/// Checks that the engine answered `go` from the starting position, with nothing else on stdout.
+/// The tests below set up 1.e4 first, where Black is to move: a legal move from the starting
+/// position shows that the board was reset rather than kept.
+fn assert_searched_from_the_start(lines: &[String], context: &str) {
+    let mv: ChessMove = bestmove(lines)
+        .parse()
+        .unwrap_or_else(|_| panic!("{context}: bestmove isn't a UCI move: {lines:?}"));
     assert!(
-        lines.iter().any(|l| l.starts_with("bestmove ")),
-        "{lines:?}"
+        Board::default().legal(mv),
+        "{context}: {mv} isn't a move from the starting position: {lines:?}"
     );
+    assert!(
+        lines
+            .iter()
+            .all(|l| l.starts_with("info ") || l.starts_with("bestmove ")),
+        "{context}: only info and bestmove belong on stdout: {lines:?}"
+    );
+}
+
+/// Any error in a `position` command goes to stderr, the board goes back to the starting
+/// position, and the engine keeps running.
+#[test]
+fn position_errors_reset_to_the_starting_position() {
+    let cases = [
+        ("unknown keyword", "position foo"),
+        ("illegal move", "position startpos moves e2e4 e2e4"),
+        ("unreadable move", "position startpos moves e2e4 xyz"),
+    ];
+    for (context, position) in cases {
+        let lines = run_engine(&format!(
+            "position startpos moves e2e4\n{position}\ngo depth 1\n"
+        ));
+        assert_searched_from_the_start(&lines, context);
+    }
+}
+
+/// A FEN the engine can't use resets the board to the starting position, and the moves after it
+/// are ignored, since they were meant for the position in the FEN. Each case starts after 1.e4
+/// and ends with `g1f3`, so every wrong answer is a Black move: keeping the old board, playing
+/// `g1f3` from the starting position, or both.
+///
+/// The `chess` crate reads out of bounds when the side to move has no king, before its own
+/// check runs, so `uci.rs` counts the kings first. Without that count a debug build aborts on
+/// the first two kingless FENs. A release build doesn't check, so only `cargo test` (not
+/// `cargo test --release`) catches a missing count.
+#[test]
+fn rejected_fens_reset_to_the_starting_position_and_skip_their_moves() {
+    let cases = [
+        ("not a FEN", "garbage"),
+        ("board only, no other fields", "6k1/5ppp/8/8/8/8/8/R5K1"),
+        ("no kings", "8/8/8/8/8/8/8/8 w - - 0 1"),
+        ("side to move has no king", "4k3/8/8/8/8/8/8/8 w - - 0 1"),
+        ("other side has no king", "8/8/8/8/8/8/8/4K3 w - - 0 1"),
+        ("two white kings", "4k3/8/8/8/8/8/8/K3K3 w - - 0 1"),
+        (
+            "side to move can capture the king",
+            "4k3/8/8/8/8/8/8/4R1K1 w - - 0 1",
+        ),
+    ];
+    for (context, fen) in cases {
+        let lines = run_engine(&format!(
+            "position startpos moves e2e4\nposition fen {fen} moves g1f3\ngo depth 1\n"
+        ));
+        assert_searched_from_the_start(&lines, context);
+    }
 }
 
 #[test]
