@@ -33,5 +33,6 @@ fn pick_random_move(board: &Board) -> Option<SearchResult> {
             best_move: mv,
             score: 0,
             pv: vec![mv],
+            nodes_searched: 0,
         })
 }

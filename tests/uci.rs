@@ -154,6 +154,14 @@ fn go_depth_sets_the_search_depth() {
 }
 
 #[test]
+fn reports_the_node_count() {
+    // At depth 1 the engine searches the 20 moves from the starting position, and after none of
+    // them does Black have a capture for quiescence to search.
+    let lines = run_engine("position startpos\ngo depth 1\n");
+    assert_eq!(info_value::<u64>(&lines, "nodes"), 20, "{lines:?}");
+}
+
+#[test]
 fn go_depth_changes_how_deep_the_engine_searches() {
     // White mates in two, on the third ply: depth 2 can't see it, depth 3 can.
     let shallow = run_engine(&format!("position fen {MATE_IN_TWO}\ngo depth 2\n"));

@@ -9,8 +9,10 @@ use std::io;
 
 /// The evaluation the engine searches with.
 const EVAL_TYPE: Evaluation = Evaluation::Material;
+
 /// How the engine chooses its moves.
 const HEURISTIC: Heuristic = Heuristic::Search(EVAL_TYPE);
+
 /// The deepest search `go depth N` can ask for; deeper requests are capped.
 const MAX_DEPTH: u32 = 5;
 const _: () = assert!(MAX_DEPTH <= MAX_PLY);
@@ -98,6 +100,7 @@ fn main() -> io::Result<()> {
                     best_move,
                     score,
                     pv,
+                    nodes_searched,
                 }) = pick_move(&board, HEURISTIC, depth)
                 else {
                     // no legal move found
@@ -121,7 +124,9 @@ fn main() -> io::Result<()> {
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(" ");
-                println!("info depth {depth} score {score_info} pv {pv_info}");
+                println!(
+                    "info depth {depth} score {score_info} nodes {nodes_searched} pv {pv_info}"
+                );
                 println!("bestmove {best_move}");
             }
             Some("quit") => break,

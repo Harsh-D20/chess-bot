@@ -21,6 +21,9 @@ const DEPTH: u32 = 3;
 /// White mates in two with the rooks; the mate lands on the third ply.
 const MATE_IN_TWO: &str = "7k/8/8/8/8/8/R7/1R4K1 w - - 0 1";
 
+/// Queen against a bare king: Qf7 would be stalemate, Qf8 is mate.
+const MATE_OR_STALEMATE: &str = "7k/8/6K1/8/8/8/8/5Q2 w - - 0 1";
+
 /// `pick_move` searching with `eval`, failing the test if it returns no move.
 fn search(b: &Board, eval: Evaluation, depth: u32) -> SearchResult {
     pick_move(b, Heuristic::Search(eval), depth).unwrap_or_else(|| {
@@ -90,8 +93,7 @@ fn plays_the_only_mate_in_one() {
 
 #[test]
 fn mates_instead_of_stalemating() {
-    // Queen against a bare king: Qf7 would be stalemate, Qf8 is mate.
-    let b = board("7k/8/6K1/8/8/8/8/5Q2 w - - 0 1");
+    let b = board(MATE_OR_STALEMATE);
     for eval in EVALUATIONS {
         let (mv, _) = best_move(&b, eval, DEPTH);
         assert!(
@@ -99,6 +101,18 @@ fn mates_instead_of_stalemating() {
             "{} evaluation: {mv} doesn't mate",
             name(eval)
         );
+    }
+}
+
+/// At depth 1 every root move is searched whatever the move order, and in these positions the
+/// opponent has no capture after any of them, so quiescence adds nothing: each root move is one
+/// node, and the root itself isn't counted. In the queen ending, the mate and the stalemate count.
+#[test]
+fn depth_one_counts_each_root_move_once() {
+    for b in [Board::default(), board(MATE_OR_STALEMATE)] {
+        let root_moves = MoveGen::new_legal(&b).len() as u64;
+        let result = search(&b, Evaluation::Material, 1);
+        assert_eq!(result.nodes_searched, root_moves, "{b}");
     }
 }
 
@@ -196,6 +210,7 @@ fn random_heuristic_plays_legal_moves() {
                 let mv = result.best_move;
                 assert!(b.legal(mv), "{mv} isn't legal in {b}");
                 assert_eq!(result.pv, [mv], "{b}");
+                assert_eq!(result.nodes_searched, 0, "{b}");
             }
             None => assert_eq!(MoveGen::new_legal(&b).len(), 0, "no move returned for {b}"),
         }

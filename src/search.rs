@@ -14,8 +14,10 @@ pub const DEFAULT_DEPTH: u32 = 5;
 /// The size of a checkmate score. A checkmate `ply` plies from the root scores
 /// `MATE_SCORE - ply` when White mates and `-(MATE_SCORE - ply)` when Black mates.
 pub const MATE_SCORE: i32 = 100_000;
+
 /// The furthest any searched position can be from the root, in plies.
 pub const MAX_PLY: u32 = 128;
+
 /// Scores at least this far from 0 are checkmates, `MATE_SCORE - score.abs()` plies away.
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - (MAX_PLY as i32);
 
@@ -33,10 +35,12 @@ pub struct SearchQuery<'a> {
     pub board: &'a Board,
 }
 
-/// A chosen move, its score in centipawns from White's point of view, and the principal
-/// variation (`pv`), which starts with `best_move`.
+/// A chosen move, its score in centipawns from White's point of view, the principal variation
+/// (`pv`), which starts with `best_move`, and how many positions were searched to choose it
+/// (`nodes_searched`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
+    pub nodes_searched: u64,
     pub score: i32,
     pub best_move: ChessMove,
     pub pv: Vec<ChessMove>,
@@ -44,7 +48,8 @@ pub struct SearchResult {
 
 /// Searches every legal move from `board` to `depth` plies (0 searches like 1) and returns the
 /// best one, or `None` when the side to move has no legal move. Later moves are searched with
-/// the best score so far as a bound.
+/// the best score so far as a bound. `nodes_searched` counts every position searched after a
+/// move from `board`, each once, but not `board` itself.
 pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option<SearchResult> {
     let side_to_move = board.side_to_move();
     let mut best_move = None;
@@ -53,6 +58,7 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
         Black => i32::MAX,
     };
     let mut best_pv = Vec::new();
+    let mut nodes_searched: u64 = 0;
     // for each legal move, calculate the continuation, replace the best move and best pv if needed
     for legal_move in MoveGen::new_legal(board) {
         let (alpha, beta) = match side_to_move {
@@ -68,7 +74,7 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
             beta,
         };
 
-        let (move_score, pv) = minimax(query);
+        let (move_score, pv) = minimax(query, &mut nodes_searched);
 
         let is_improved_score = match side_to_move {
             White => move_score > best_score,
@@ -87,6 +93,7 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
         best_move: mv,
         score: best_score,
         pv: best_pv,
+        nodes_searched,
     })
 }
 
@@ -97,31 +104,44 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
 /// `±(MATE_SCORE - query.ply)`, so faster mates score further from 0. The score is exact only
 /// with the full window (`i32::MIN`, `i32::MAX`); a score outside a narrower window is a bound.
 /// The line is empty when the game is over or `query.depth` is 0.
+///
+/// Adds 1 to `*nodes` for each position it searches, `query.board` included. The count adds up
+/// across calls, so start it at 0, or pass `&mut 0` when the count isn't needed.
 #[must_use]
-pub fn minimax(query: SearchQuery) -> (i32, Vec<ChessMove>) {
+pub fn minimax(query: SearchQuery, nodes: &mut u64) -> (i32, Vec<ChessMove>) {
     let SearchQuery { board, .. } = query;
     match board.status() {
-        Stalemate => (0, Vec::new()),
+        Stalemate => {
+            *nodes += 1;
+            (0, Vec::new())
+        }
         // Lower ply means the mate came sooner, so it scores further from 0 (i.e. better).
-        Checkmate => match board.side_to_move() {
-            White => (-(MATE_SCORE - (query.ply as i32)), Vec::new()),
-            Black => (MATE_SCORE - (query.ply as i32), Vec::new()),
-        },
+        Checkmate => {
+            *nodes += 1;
+            match board.side_to_move() {
+                White => (-(MATE_SCORE - (query.ply as i32)), Vec::new()),
+                Black => (MATE_SCORE - (query.ply as i32), Vec::new()),
+            }
+        }
         Ongoing => {
             if query.depth == 0 {
+                // Not counted here: `quiescence_search` counts this position, and counting it
+                // in both would count every position at the horizon twice.
                 return (
                     // note: quiescence search returns only a score, not a pv
-                    quiescence_search(board, query.eval_type, query.alpha, query.beta),
+                    quiescence_search(board, query.eval_type, query.alpha, query.beta, nodes),
                     Vec::new(),
                 );
             }
-            search_children(query)
+            *nodes += 1;
+            search_children(query, nodes)
         }
     }
 }
 
 /// Searches every legal move from `board` with [`minimax`] and returns the best score and line,
 /// with alpha-beta pruning. Only [`minimax`] calls it: it needs `depth > 0` and a legal move.
+/// [`minimax`] has already counted `board`, so this adds only the positions after it to `*nodes`.
 fn search_children(
     SearchQuery {
         board,
@@ -131,6 +151,7 @@ fn search_children(
         mut alpha,
         mut beta,
     }: SearchQuery,
+    nodes: &mut u64,
 ) -> (i32, Vec<ChessMove>) {
     debug_assert!(depth > 0);
     let mut continuation = Vec::new();
@@ -138,14 +159,17 @@ fn search_children(
     if board.side_to_move() == White {
         let mut score = i32::MIN;
         for legal_move in MoveGen::new_legal(board) {
-            let (pos_eval, line) = minimax(SearchQuery {
-                board: &board.make_move_new(legal_move),
-                eval_type,
-                ply: ply + 1,
-                depth: depth - 1,
-                alpha,
-                beta,
-            });
+            let (pos_eval, line) = minimax(
+                SearchQuery {
+                    board: &board.make_move_new(legal_move),
+                    eval_type,
+                    ply: ply + 1,
+                    depth: depth - 1,
+                    alpha,
+                    beta,
+                },
+                nodes,
+            );
             if pos_eval > score {
                 score = pos_eval;
                 continuation = vec![legal_move];
@@ -161,14 +185,17 @@ fn search_children(
         // BLACK is minimizing player
         let mut score = i32::MAX;
         for legal_move in MoveGen::new_legal(board) {
-            let (pos_eval, line) = minimax(SearchQuery {
-                board: &board.make_move_new(legal_move),
-                eval_type,
-                ply: ply + 1,
-                depth: depth - 1,
-                alpha,
-                beta,
-            });
+            let (pos_eval, line) = minimax(
+                SearchQuery {
+                    board: &board.make_move_new(legal_move),
+                    eval_type,
+                    ply: ply + 1,
+                    depth: depth - 1,
+                    alpha,
+                    beta,
+                },
+                nodes,
+            );
             if pos_eval < score {
                 score = pos_eval;
                 continuation = vec![legal_move];
@@ -185,8 +212,15 @@ fn search_children(
 
 /// Scores `board` from White's point of view by searching only captures, most valuable victim
 /// first. At each position the side to move can also stand pat: stop capturing and take the
-/// static evaluation.
-fn quiescence_search(board: &Board, eval_type: Evaluation, mut alpha: i32, mut beta: i32) -> i32 {
+/// static evaluation. Adds 1 to `*nodes` for each position it searches, `board` included.
+fn quiescence_search(
+    board: &Board,
+    eval_type: Evaluation,
+    mut alpha: i32,
+    mut beta: i32,
+    nodes: &mut u64,
+) -> i32 {
+    *nodes += 1;
     let mut best_eval = eval_type.evaluate(board);
     let side = board.side_to_move();
     if side == White {
@@ -214,7 +248,7 @@ fn quiescence_search(board: &Board, eval_type: Evaluation, mut alpha: i32, mut b
 
     // quiescence search recurse with alpha-beta pruning
     for (mv, _, _) in capture_moves {
-        let eval = quiescence_search(&board.make_move_new(mv), eval_type, alpha, beta);
+        let eval = quiescence_search(&board.make_move_new(mv), eval_type, alpha, beta, nodes);
         if side == White {
             best_eval = best_eval.max(eval);
             alpha = alpha.max(eval);
@@ -257,14 +291,27 @@ mod tests {
 
     /// Like `full_search_with_line`, for a `b` that is `ply` moves away from the root.
     fn search_from_ply(b: &Board, ply: u32, depth: u32) -> (i32, Vec<ChessMove>) {
-        minimax(SearchQuery {
-            board: b,
-            eval_type: Evaluation::Material,
-            ply,
-            depth,
-            alpha: i32::MIN,
-            beta: i32::MAX,
-        })
+        search_counting_nodes(b, ply, depth, &mut 0)
+    }
+
+    /// Like `search_from_ply`, also adding the positions `minimax` searches to `nodes`.
+    fn search_counting_nodes(
+        b: &Board,
+        ply: u32,
+        depth: u32,
+        nodes: &mut u64,
+    ) -> (i32, Vec<ChessMove>) {
+        minimax(
+            SearchQuery {
+                board: b,
+                eval_type: Evaluation::Material,
+                ply,
+                depth,
+                alpha: i32::MIN,
+                beta: i32::MAX,
+            },
+            nodes,
+        )
     }
 
     /// White mates with Ra8, the only mating move.
@@ -451,5 +498,21 @@ mod tests {
         for depth in 1..=4 {
             assert_eq!(full_search(&after_e4, depth), 0, "depth {depth}");
         }
+    }
+
+    #[test]
+    fn minimax_counts_each_position_once() {
+        // Every position here is searched whatever the move order, so move ordering mustn't
+        // change these counts.
+        let nodes = |b: &Board, depth| {
+            let mut nodes = 0;
+            let _ = search_counting_nodes(b, 0, depth, &mut nodes);
+            nodes
+        };
+        // The root, which has depth left, and its 20 replies. Each reply is counted once, though
+        // `minimax` hands it to quiescence, which finds no capture.
+        assert_eq!(nodes(&Board::default(), 1), 21);
+        // At depth 0, quiescence counts the position and the position after Rxd5, the only capture.
+        assert_eq!(nodes(&board("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1"), 0), 2);
     }
 }

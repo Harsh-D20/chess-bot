@@ -18,14 +18,17 @@ fn full_search(b: &Board, eval: Evaluation, depth: u32) -> i32 {
 
 /// `minimax` from the root (ply 0) with the window `(alpha, beta)`.
 fn window_search(b: &Board, eval: Evaluation, depth: u32, alpha: i32, beta: i32) -> i32 {
-    minimax(SearchQuery {
-        board: b,
-        eval_type: eval,
-        ply: 0,
-        depth,
-        alpha,
-        beta,
-    })
+    minimax(
+        SearchQuery {
+            board: b,
+            eval_type: eval,
+            ply: 0,
+            depth,
+            alpha,
+            beta,
+        },
+        &mut 0,
+    )
     .0
 }
 
