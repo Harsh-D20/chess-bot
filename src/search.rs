@@ -9,7 +9,7 @@ use chess::{
 use crate::eval::{Evaluation, piece_value};
 
 /// The search depth in plies when the caller doesn't ask for one.
-pub const DEFAULT_DEPTH: u32 = 5;
+pub const DEFAULT_DEPTH: u32 = 6;
 
 /// The size of a checkmate score. A checkmate `ply` plies from the root scores
 /// `MATE_SCORE - ply` when White mates and `-(MATE_SCORE - ply)` when Black mates.
