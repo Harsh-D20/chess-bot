@@ -15,10 +15,10 @@ cargo build --release --bin uci      # target/release/uci, the engine binary GUI
 cargo run --bin uci                  # UCI engine on stdin/stdout
 cargo run --bin tui                  # terminal game, human vs. bot
 cargo clippy --all-targets
-cargo test                           # whole suite in a debug build, ~30s
+cargo test                           # whole suite in a debug build, ~25s
 cargo test mate                      # only tests whose name contains "mate"
 cargo test --lib                     # unit tests, instant
-cargo test --test engine             # one file: engine ~2s, search ~20s, uci ~7s
+cargo test --test engine             # one file: engine ~2s, search ~20s, uci ~2s
 cargo test --test engine forces_mate_in_two -- --exact   # a single test
 
 # UCI smoke test (after 1.e4 the reply must be a Black move)
@@ -36,14 +36,21 @@ The package is one library crate (`chess_bot`) plus two binaries in `src/bin/` t
 
 - `src/lib.rs`: module declarations and `pub use` re-exports only. `pick_move`, `Heuristic` and `DEFAULT_DEPTH` are re-exported at the crate root, so callers don't depend on which file defines them. Keep it that way when moving code.
 - `src/selector.rs` (private module): `Heuristic`, `pick_move`, and the random picker.
-- `src/search.rs` (`pub`): the root search `search` (`pub(crate)`), `minimax` and its argument struct `SearchQuery`, `search_children` (private), `SearchResult`, `quiescence_search` (private), `MATE_SCORE`, `MAX_PLY`, `MATE_THRESHOLD`, `DEFAULT_DEPTH`.
-- `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval` (private), and `piece_value` (`pub(crate)`, also used by `search.rs` for capture ordering).
+- `src/search.rs` (`pub`): the root search `search` (`pub(crate)`), `minimax` and its argument struct `SearchQuery`, `search_children` (private), `SearchResult`, `quiescence_search` (private), the move ordering `move_order` and `get_ordered_moves` (private), `MATE_SCORE`, `MAX_PLY`, `MATE_THRESHOLD`, `DEFAULT_DEPTH`.
+- `src/eval.rs` (`pub`): the `Evaluation` enum and its `evaluate` method, `material_eval` (private), and `piece_value` (`pub(crate)`, also used by `search.rs` for move ordering).
 - `src/bin/uci.rs` (binary `uci`): the UCI protocol loop that GUIs talk to. `parse_board_from_position` and `parse_fen` turn a `position` command into a board. Both take `&mut impl Iterator<Item = &str>`, so they work on `split_whitespace()` or on an array of tokens.
 - `src/bin/tui.rs` (binary `tui`): a terminal game built on `chess::Game`.
 
-Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which returns `Option<SearchResult>`, or `None` when the side to move has no legal move. `SearchResult` (in `search.rs`) has `best_move`, `score`, `pv` (the principal variation, with `pv[0] == best_move`) and `nodes_searched`. `Heuristic::Random` reports a score of 0, `pv: vec![best_move]` and 0 nodes. Depth 0 searches like depth 1 (`saturating_sub`). `DEFAULT_DEPTH` is 6. `Heuristic::Search(eval)` calls the root `search`, which calls `search::minimax(SearchQuery { board, eval_type, ply, depth, alpha, beta }, &mut nodes)` on the position after each root move, with the best score so far as a bound. `minimax` scores checkmate, stalemate and depth 0 itself, and otherwise calls `search_children`, which calls `minimax` on the position after each legal move, with fail-soft alpha-beta pruning. Both return `(score, line)`: the best line from `board` down. `search_children` needs `depth > 0` (it has a `debug_assert!`) and a legal move, so only `minimax` should call it. It must not call itself: that skips those checks and `depth - 1` underflows (this happened once). A node replaces its line only when a move strictly improves its score, putting that move in front of the child's line; the root does the same for the full PV. Checkmate, stalemate and depth 0 return an empty line, so the PV stops at the search depth even when the score depends on captures quiescence played after it. At depth 0 `minimax` calls `quiescence_search`, which searches captures only (most valuable victim first, then least valuable attacker), lets the side to move stand pat on `eval_type.evaluate(board)`, and prunes with the same bounds. `uci.rs` chooses the evaluation and heuristic with its `EVAL_TYPE` and `HEURISTIC` consts; `tui.rs` uses `Evaluation::Material`.
+Both binaries call `chess_bot::pick_move(board, heuristic, depth)`, which returns `Option<SearchResult>`, or `None` when the side to move has no legal move. `SearchResult` (in `search.rs`) has `best_move`, `score`, `pv` (the principal variation, with `pv[0] == best_move`) and `nodes_searched`. `Heuristic::Random` reports a score of 0, `pv: vec![best_move]` and 0 nodes. Depth 0 searches like depth 1 (`saturating_sub`). `DEFAULT_DEPTH` is 6. `Heuristic::Search(eval)` calls the root `search`, which calls `search::minimax(SearchQuery { board, eval_type, ply, depth, alpha, beta }, &mut nodes)` on the position after each root move, in the order `get_ordered_moves` gives, with the best score so far as a bound. `minimax` scores checkmate, stalemate and depth 0 itself, and otherwise calls `search_children`, which calls `minimax` on the position after each legal move, in the same order, with fail-soft alpha-beta pruning. Both return `(score, line)`: the best line from `board` down. `search_children` needs `depth > 0` (it has a `debug_assert!`) and a legal move, so only `minimax` should call it. It must not call itself: that skips those checks and `depth - 1` underflows (this happened once). A node replaces its line only when a move strictly improves its score, putting that move in front of the child's line; the root does the same for the full PV. Checkmate, stalemate and depth 0 return an empty line, so the PV stops at the search depth even when the score depends on captures quiescence played after it. At depth 0 `minimax` calls `quiescence_search`, which searches captures only (most valuable victim first, then least valuable attacker), lets the side to move stand pat on `eval_type.evaluate(board)`, and prunes with the same bounds. `uci.rs` chooses the evaluation and heuristic with its `EVAL_TYPE` and `HEURISTIC` consts; `tui.rs` uses `Evaluation::Material`.
 
-Node counting: `minimax`, `search_children` and `quiescence_search` take `nodes: &mut u64`, and each position searched adds 1. `minimax` counts checkmates, stalemates and positions with depth left; `quiescence_search` counts every position it's called on. `minimax` doesn't count a depth-0 position, because it passes it to `quiescence_search`, which counts it; counting it in both would count every horizon position twice. The root `search` starts the count at 0 and doesn't count the root, so each position reached by a move counts once. Callers that don't need the count pass `&mut 0`. It's a `u64` because at about 23× per ply, Kiwipete would pass `u32::MAX` around depth 7.
+Node counting: `minimax`, `search_children` and `quiescence_search` take `nodes: &mut u64`, and each position searched adds 1. `minimax` counts checkmates, stalemates and positions with depth left; `quiescence_search` counts every position it's called on. `minimax` doesn't count a depth-0 position, because it passes it to `quiescence_search`, which counts it; counting it in both would count every horizon position twice. The root `search` starts the count at 0 and doesn't count the root, so each position reached by a move counts once. Callers that don't need the count pass `&mut 0`. It's a `u64` so that deep or long searches can't overflow it: before move ordering, Kiwipete grew about 23× per ply and would have passed `u32::MAX` around depth 7.
+
+Move ordering: the root `search`, both branches of `search_children` and `quiescence_search` loop over `get_ordered_moves(board, captures_only)`. It collects the legal moves (with `captures_only`, only moves onto an enemy piece, so no en passant) and sorts them with `sort_by_key` on `move_order`. The key is `(is_quiet, -victim value, attacker value)`: captures come first, most valuable victim then least valuable attacker (MVV-LVA), and every quiet move gets `(true, 0, 0)`, so the stable sort keeps quiet moves in generation order. Ordering changes speed and which of several equal moves is played, never a score. Two earlier versions were rejected:
+
+- Keying quiet moves by the moving piece's value put king moves first, since the king's value is 0. With a material-only evaluation most moves tie and the first one searched wins, so the engine played Kh1 in the Italian.
+- Sorting every legal move and then filtering to captures made quiescence, most of the search, twice as slow. Filter before collecting.
+
+`sort_by_key` calls `move_order` on every comparison, not once per move, so keep the key cheap: looking up the attacker only for captures, not for every move, made depth-7 searches 8% faster.
 
 ### Evaluations
 
@@ -53,7 +60,7 @@ The search is the same for every evaluation; only the score at the leaves differ
 - Add it to `EVALUATIONS` and `name` in `tests/common/mod.rs`. `name` has no `_` arm, so the tests don't compile until you add it there. Nothing enforces `EVALUATIONS`: forget it and the new evaluation goes untested.
 - Every evaluation must give a mirrored position the negated score and stay below `MATE_THRESHOLD`; the tests check both.
 
-The capture ordering in quiescence uses `piece_value` directly, whatever the evaluation. That's move ordering, which changes speed but not the score, so it stays material-based. Mate and stalemate scores are rules, not evaluation, and stay in `minimax`.
+Move ordering (`move_order`) uses `piece_value` directly, whatever the evaluation. It changes speed but not the score, so it stays material-based. Mate and stalemate scores are rules, not evaluation, and stay in `minimax`.
 
 ### Score conventions
 
@@ -91,10 +98,10 @@ The code went through several idiom reviews (`cargo clippy -- -W clippy::pedanti
 - The search runs on the stdin loop, so nothing is read until it returns. `stop` and `setoption` aren't implemented and print `unknown command` to stderr.
 - stdout carries protocol messages only. Send diagnostics to stderr with `eprintln!`.
 - `go depth N` sets the search depth, clamped to `1..=MAX_DEPTH` (`MAX_DEPTH` is a const in `uci.rs`, currently 6). Without a valid `depth` (plain `go`, `go infinite`, clock times only) the search uses `DEFAULT_DEPTH`. Other `go` arguments are ignored. The `info` line reports the depth actually searched.
-- Search cost grows quickly with depth, and much faster in tactical positions. Before raising `MAX_DEPTH` or `DEFAULT_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position. Analysis (`go depth 24`) always runs a full `MAX_DEPTH` search, which `stop` can't interrupt. Release builds search about 5–10M nodes/s, depending on the machine's load. Measured without move ordering:
-  - Depth 5: 41,922 nodes for the reply to 1.e4, and 15.3M for Kiwipete (1.6s).
-  - Depth 6: 18.6M nodes (3.5s) in the sharpest position of a logged game: 1.e4 a5 2.d4 a4 3.Nf3 b6 4.c4 c5 5.d5 d6 6.Nc3 Nf6 7.Nxa4 Nxe4 8.Qc2, Black to move.
-  - Depth 7: 3.2M nodes (0.9s) for the reply to 1.e4, and 115.8M (21.8s) in that position. That game, played at depth 7 in En Croissant, took 0.9–21.8s per move.
+- Search cost grows quickly with depth, and much faster in tactical positions. Before raising `MAX_DEPTH` or `DEFAULT_DEPTH`, time `pick_move` at the new depth in a release build on a middlegame position, not just the starting position. Analysis (`go depth 24`) always runs a full `MAX_DEPTH` search, which `stop` can't interrupt. Release builds search about 5–10M nodes/s, depending on the machine's load. With move ordering:
+  - Depth 7: about 1s at most. The Italian takes 8.1M nodes (1.06s), Kiwipete 3.2M (0.45s), and the sharpest position of a logged game 3.1M (0.47s). That position is 1.e4 a5 2.d4 a4 3.Nf3 b6 4.c4 c5 5.d5 d6 6.Nc3 Nf6 7.Nxa4 Nxe4 8.Qc2, Black to move.
+  - Depth 8: 8.7s for the Italian (57.2M nodes), 3.2s for that game position and 3.1s for Kiwipete. Too slow while `stop` doesn't work.
+  - Before move ordering, that game position took 18.6M nodes at depth 6 and 115.8M (21.8s) at depth 7.
 
 ## Tests
 
@@ -111,7 +118,7 @@ The code went through several idiom reviews (`cargo clippy -- -W clippy::pedanti
 - PV tests in `tests/engine.rs`: the PV starts with the best move, plays out legally and is as long as the depth unless the game ends; a mate's PV has exactly `MATE_SCORE - |score|` moves and ends in checkmate; and every position along the PV, searched by the reference as ply `k` to the remaining depth, has the root's score. Only that last test catches a PV that is legal but isn't the best line (for example, one updated for every move searched instead of only for a new best); this was checked by planting that bug.
 - Check new search code (move ordering, root bounds) against `reference_search`. Its main search doesn't prune, so it's slow: depth 2 for most tests, depth 3 only on a handful of positions. For root bounds, planted bugs (searching the parent board, the wrong side's bound, accepting ties, a bound off by 100) are each caught by at least three tests. A separate test comparing the root with full-window searches caught nothing more and added 5s, so it was dropped.
 - Positions from random play are tactical (many pieces under attack), so they're expensive for quiescence. Without the capture ordering, a single depth-2 search took seconds even in release and the debug suite took many minutes; if the suite suddenly gets slow, check the ordering first.
-- The tests check that scores are correct, not that pruning happens. A change that disables pruning (for example, Black updating `alpha` instead of `beta`, or the root passing the full window) still passes them. Only node counts or timings would show it, and the node-count tests don't: they use positions where nothing can be pruned.
+- The tests check that scores are correct, not that pruning happens or that moves are well ordered. A change that disables pruning (for example, Black updating `alpha` instead of `beta`, or the root passing the full window) or orders moves badly still passes them. Only node counts or timings would show it, and the node-count tests don't: they use positions where nothing can be pruned.
 - Node counts are tested only where move order can't change them: depth 1, or depth 0, in positions where the opponent has no capture after any root move (`minimax_counts_each_position_once`, `depth_one_counts_each_root_move_once`, `reports_the_node_count`). Don't add tests of counts that pruning can change, because move ordering is meant to change those. Planted bugs (counting horizon positions twice, a missing count in any branch, counting the root, passing `&mut 0` down instead of the counter, printing the wrong value in `uci.rs`) each fail at least one of these.
 
 ## Reviewing the user's changes
@@ -119,14 +126,16 @@ The code went through several idiom reviews (`cargo clippy -- -W clippy::pedanti
 The user writes a step and asks "check my X". Run it rather than only reading it:
 
 - **Run the tests and real positions.** Run the suite, then the binary on concrete positions (mate in one, a free queen, after 1.e4), and give the expected and actual output.
-- **Compare against the last commit.** Compare search changes in a scratch directory. Unpack `git archive HEAD` and the working tree as two path dependencies with renamed packages, and compare `pick_move` (move, score, PV and `nodes_searched`) on about 300 seeded random positions (depths 1–3). Also compare node counts on fixed positions: the start, after 1.e4, the Italian `r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 1` and Kiwipete `r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1`. A refactor must give identical results *and* identical node counts. With root bounds and no move ordering, `pick_move` with `Evaluation::Material` reports these `nodes_searched`:
+- **Compare against the last commit.** Compare search changes in a scratch directory. Unpack `git archive HEAD` and the working tree as two path dependencies with renamed packages, and compare `pick_move` (move, score, PV and `nodes_searched`) on about 300 seeded random positions (depths 1–3). Also compare node counts on fixed positions: the start, after 1.e4, the Italian `r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 1` and Kiwipete `r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1`. A refactor must give identical results *and* identical node counts. A change to move order must keep every score; best moves may change only where moves tie. With root bounds and move ordering, `pick_move` with `Evaluation::Material` reports these `nodes_searched`:
 
-  | Position   | Depth 4 | Depth 5    |
-  |------------|---------|------------|
-  | Start      | 1,924   | 14,367     |
-  | After 1.e4 | 6,149   | 41,922     |
-  | Italian    | 86,253  | 554,279    |
-  | Kiwipete   | 654,521 | 15,342,044 |
+  | Position   | Depth 4 | Depth 5 | Depth 6   | Depth 7   |
+  |------------|---------|---------|-----------|-----------|
+  | Start      | 1,890   | 14,094  | 102,719   | 623,771   |
+  | After 1.e4 | 3,364   | 26,476  | 138,885   | 1,021,091 |
+  | Italian    | 52,940  | 208,911 | 2,018,396 | 8,148,950 |
+  | Kiwipete   | 26,770  | 138,052 | 606,128   | 3,193,735 |
+
+  Before move ordering, depth 5 took 14,367 / 41,922 / 554,279 / 15,342,044.
 
 - **Plant bugs to test the tests.** Plant each likely bug in a scratch copy and check that some test fails. Give each scratch copy its own `CARGO_TARGET_DIR`: a shared one once let cargo reuse a stale build, so a "fixed" run silently tested the old code.
 - **Keep runs short.** Run in the foreground with a time limit (macOS has no `timeout`; use `perl -e 'alarm N; exec @ARGV' cmd`), and delete scratch copies afterwards.
@@ -163,14 +172,14 @@ Saved engine logs are CSV files of `gui, …` and `engine, …` lines, kept in `
 ## Known limitations (expected, not bugs)
 
 - **Horizon effect (what's left of it):** quiescence searches captures only. It ignores checks, quiet promotions and en passant, stands pat even when the side to move is in check, and doesn't notice a capture that gives checkmate. Before quiescence, scores swung by a pawn every move because whoever moved last grabbed a defended pawn; `pawn_grabs_at_the_horizon_are_answered` guards against that coming back.
-- **Tie-breaking:** among moves with equal scores, the first one generated wins, so the engine plays the same moves every game.
+- **Tie-breaking:** among moves with equal scores, the first one searched wins: captures first (MVV-LVA), then quiet moves in generation order. So the engine plays the same moves every game, prefers a capture when one ties, and plays a-pawn moves (a2a3, a7a5) while every quiet move scores 0.
 
 ## Planned order of work
 
 1. Alpha-beta pruning. Done in `search_children` and, through root bounds, in the root `search`.
 2. Quiescence search. Done, before move ordering, with captures ordered most valuable victim first (MVV-LVA).
-3. Move ordering in the main search. **Next.** Root bounds are done (3.5–9.5× fewer nodes at depths 4–5). The node counter is done, so the gain from ordering can be measured against the baseline table above. It's a plain `&mut u64` parameter. When the stop flag and a PV table arrive (step 5), consider replacing it with one shared `&mut` struct that also holds `eval_type`. Next, search captures first in `search_children`, reusing quiescence's MVV-LVA sort, then time depth 7 and consider raising `MAX_DEPTH` and `DEFAULT_DEPTH` from 6.
-4. Piece-square tables.
-5. Iterative deepening and time management.
+3. Move ordering. Done: root bounds, then captures first (MVV-LVA) at the root, in `search_children` and in quiescence, through `get_ordered_moves`. On 294 random positions it changed no scores at depths 1–3 and cut nodes to 43%, 12% and 8% of before; Kiwipete at depth 5 went from 15.3M nodes to 138k. Next, raise `MAX_DEPTH` and `DEFAULT_DEPTH` from 6 to 7 (see the timings under UCI handling).
+4. Piece-square tables. **Next** after the depth change. They also give the quiet moves different scores, so the engine stops playing a-pawn moves on ties.
+5. Iterative deepening and time management. The node counter is a plain `&mut u64` parameter; when the stop flag and a PV table arrive, consider replacing it with one shared `&mut` struct that also holds `eval_type`. Searching the previous iteration's best move first is the next big ordering gain.
 6. Strength testing with `cutechess-cli`.
 7. A hand-written move generator, checked with perft against the `chess` crate.

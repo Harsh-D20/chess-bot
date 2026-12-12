@@ -3,7 +3,7 @@
 // Each test file uses a different subset of these helpers.
 #![allow(dead_code)]
 
-use chess::{Board, BoardStatus, ChessMove, Color, MoveGen};
+use chess::{Board, BoardStatus, ChessMove, Color, MoveGen, Piece};
 use chess_bot::{eval::Evaluation, search::MATE_SCORE};
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IteratorRandom};
 
@@ -44,8 +44,8 @@ fn negamax(board: &Board, eval: Evaluation, ply: u32, depth: u32) -> i32 {
 }
 
 /// Searches captures only, from the side to move's point of view. The side to move can also
-/// stop capturing and keep the current evaluation ("stand pat"). Captures are moves onto an
-/// enemy piece, so en passant isn't one, matching the engine.
+/// stop capturing and keep the current evaluation ("stand pat"). Captures include en passant
+/// but not quiet promotions, matching the engine.
 ///
 /// Unlike the main search, this prunes: trying every capture sequence can take tens of millions
 /// of positions. The bounds are `-i32::MAX..i32::MAX`, not `i32::MIN`, because negating
@@ -57,9 +57,14 @@ fn quiesce(board: &Board, eval: Evaluation, mut alpha: i32, beta: i32) -> i32 {
     }
     alpha = alpha.max(stand_pat);
     let mut best = stand_pat;
-    let mut captures = MoveGen::new_legal(board);
-    captures.set_iterator_mask(*board.color_combined(!board.side_to_move()));
-    let mut captures: Vec<ChessMove> = captures.collect();
+    let mut onto_pieces = MoveGen::new_legal(board);
+    onto_pieces.set_iterator_mask(*board.color_combined(!board.side_to_move()));
+    let mut captures: Vec<ChessMove> = onto_pieces.collect();
+    // Looking through every move, not only those onto a piece, doubles the run time of the
+    // tests, so do it only when en passant is possible.
+    if board.en_passant().is_some() {
+        captures.extend(MoveGen::new_legal(board).filter(|&mv| is_en_passant(board, mv)));
+    }
     // Most valuable victim first, then least valuable attacker. This is only for speed: with
     // the full window the result doesn't depend on the order, but without it some test
     // positions take tens of millions of quiescence positions.
@@ -74,6 +79,16 @@ fn quiesce(board: &Board, eval: Evaluation, mut alpha: i32, beta: i32) -> i32 {
         }
     }
     best
+}
+
+/// Returns whether `mv` is en passant: a pawn moving diagonally onto an empty square. The
+/// engine compares the move with the board's en passant square instead; checking differently
+/// makes a shared bug unlikely.
+fn is_en_passant(board: &Board, mv: ChessMove) -> bool {
+    let (from, to) = (mv.get_source(), mv.get_dest());
+    board.piece_on(from) == Some(Piece::Pawn)
+        && from.get_file() != to.get_file()
+        && board.piece_on(to).is_none()
 }
 
 /// Rough piece values for ordering captures, indexed by `Piece::to_index`

@@ -3,7 +3,7 @@ use chess::{
     BoardStatus::{Checkmate, Ongoing, Stalemate},
     ChessMove,
     Color::{Black, White},
-    MoveGen,
+    MoveGen, Piece,
 };
 
 use crate::eval::{Evaluation, piece_value};
@@ -46,22 +46,41 @@ pub struct SearchResult {
     pub pv: Vec<ChessMove>,
 }
 
+/// Returns `true` if `mv` on `board` is an en-passant move, `false` if not.
+fn is_en_passant(board: &Board, mv: ChessMove) -> bool {
+    board.en_passant() == Some(mv.get_dest().ubackward(board.side_to_move()))
+        && board.piece_on(mv.get_source()) == Some(Piece::Pawn)
+}
+
+/// Returns an option containing the piece captured by `mv` on `board`. If no piece is captured, returns `None`.
+fn captured_piece(board: &Board, mv: ChessMove) -> Option<Piece> {
+    board
+        .piece_on(mv.get_dest())
+        .or_else(|| is_en_passant(board, mv).then_some(Piece::Pawn))
+}
+
+/// Maps a `mv` to an MVV-LVA (Most Valuable Victim, Least Valuable Attacker) key that can
+/// be used to sort moves. This move order will place captures before quiet moves, maintaining
+/// generation order for quiet moves.
 fn move_order(board: &Board, mv: ChessMove) -> (bool, i32, i32) {
-    let dest_piece = board.piece_on(mv.get_dest());
-    let src_piece = board
-        .piece_on(mv.get_source())
-        .expect("a legal move must move a piece");
-    match dest_piece {
-        Some(victim) => (false, -piece_value(victim), piece_value(src_piece)),
+    match captured_piece(board, mv) {
+        Some(victim) => {
+            let attacker = board
+                .piece_on(mv.get_source())
+                .expect("a legal move must move a piece");
+            (false, -piece_value(victim), piece_value(attacker))
+        }
         None => (true, 0, 0),
     }
 }
 
+/// Returns a Vec of all legal moves on `board` filtering for captures only if `captures_only`,
+/// sorted by MVV-LVA (Most Valuable Victim, Least Valuable Attacker).
 fn get_ordered_moves(board: &Board, captures_only: bool) -> Vec<ChessMove> {
     let mut legal_moves = MoveGen::new_legal(board)
         // if captures_only = false, then short-circuit will keep all moves
-        // if captures_only = true, then second condition (is_capture) will be checked
-        .filter(|mv| !captures_only || board.piece_on(mv.get_dest()).is_some())
+        // if captures_only = true, then second condition (captured_piece is Some) will be checked
+        .filter(|&mv| !captures_only || captured_piece(board, mv).is_some())
         .collect::<Vec<_>>();
     legal_moves.sort_by_key(|&mv| move_order(board, mv));
     legal_moves
@@ -500,6 +519,46 @@ mod tests {
         let b = board("6k1/8/4p3/3n4/8/2N5/8/3R2K1 w - - 0 1");
         assert_eq!(Evaluation::Material.evaluate(&b), 400);
         assert_eq!(full_search(&b, 0), 500);
+    }
+
+    #[test]
+    fn quiescence_takes_en_passant() {
+        // The other side has just pushed a pawn two squares, and taking it en passant is the
+        // only capture. It lands on an empty square, so it isn't a move onto an enemy piece.
+        assert_eq!(
+            full_search(&board("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"), 0),
+            100
+        );
+        assert_eq!(
+            full_search(&board("4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1"), 0),
+            -100
+        );
+    }
+
+    #[test]
+    fn quiescence_takes_en_passant_after_a_double_push_in_the_search() {
+        // The king can't move, so the side to move must push its pawn, and loses it either way:
+        // to a plain capture after the single push, to en passant after the double push. Here
+        // the en passant square comes from a move the search made, not from the FEN. Without
+        // en passant, the double push would look safe and the material would stay 100.
+        assert_eq!(
+            full_search(&board("7k/3p1K2/6P1/4P3/8/8/8/8 b - - 0 1"), 1),
+            200
+        );
+        assert_eq!(
+            full_search(&board("8/8/8/8/4p3/6p1/3P1k2/7K w - - 0 1"), 1),
+            -200
+        );
+    }
+
+    #[test]
+    fn only_a_pawn_captures_en_passant() {
+        // The knight can also move to d6, where exd6 e.p. lands, but it captures nothing. With
+        // only material to score, searching that move in quiescence changes no score, so this
+        // checks the list of captures directly.
+        let b = board("4k3/8/8/3pP3/2N5/8/8/4K3 w - d6 0 1");
+        let en_passant: ChessMove = "e5d6".parse().expect("valid UCI move");
+        assert_eq!(get_ordered_moves(&b, true), [en_passant]);
     }
 
     #[test]

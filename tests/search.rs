@@ -66,6 +66,32 @@ fn alpha_beta_matches_the_reference_search_deeper() {
     }
 }
 
+/// The random positions rarely have en passant at the horizon, so they'd still agree if only
+/// one of the two searches took it in quiescence. In these positions it changes the score.
+#[test]
+fn alpha_beta_matches_the_reference_search_with_en_passant() {
+    let positions = [
+        // exd6 e.p. wins a pawn at depth 0.
+        "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",
+        // Black can only push the d-pawn, and White takes it after d6 or d5: from depth 1.
+        "7k/3p1K2/6P1/4P3/8/8/8/8 b - - 0 1",
+    ];
+    for eval in EVALUATIONS {
+        for b in positions.map(common::board) {
+            for b in [b, mirror(&b)] {
+                for depth in 0..=2 {
+                    assert_eq!(
+                        full_search(&b, eval, depth),
+                        reference_search(&b, eval, 0, depth),
+                        "{} evaluation, depth {depth}, position {b}",
+                        name(eval)
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// With a narrower window `(alpha, beta)`, alpha-beta only promises an exact score when the
 /// score lies strictly inside it. Outside, it returns a bound on the same side of the window:
 /// - exact <= alpha ("fails low"): exact <= result <= alpha
