@@ -46,6 +46,27 @@ pub struct SearchResult {
     pub pv: Vec<ChessMove>,
 }
 
+fn move_order(board: &Board, mv: ChessMove) -> (bool, i32, i32) {
+    let dest_piece = board.piece_on(mv.get_dest());
+    let src_piece = board
+        .piece_on(mv.get_source())
+        .expect("a legal move must move a piece");
+    match dest_piece {
+        Some(victim) => (false, -piece_value(victim), piece_value(src_piece)),
+        None => (true, 0, 0),
+    }
+}
+
+fn get_ordered_moves(board: &Board, captures_only: bool) -> Vec<ChessMove> {
+    let mut legal_moves = MoveGen::new_legal(board)
+        // if captures_only = false, then short-circuit will keep all moves
+        // if captures_only = true, then second condition (is_capture) will be checked
+        .filter(|mv| !captures_only || board.piece_on(mv.get_dest()).is_some())
+        .collect::<Vec<_>>();
+    legal_moves.sort_by_key(|&mv| move_order(board, mv));
+    legal_moves
+}
+
 /// Searches every legal move from `board` to `depth` plies (0 searches like 1) and returns the
 /// best one, or `None` when the side to move has no legal move. Later moves are searched with
 /// the best score so far as a bound. `nodes_searched` counts every position searched after a
@@ -60,7 +81,7 @@ pub(crate) fn search(board: &Board, eval_type: Evaluation, depth: u32) -> Option
     let mut best_pv = Vec::new();
     let mut nodes_searched: u64 = 0;
     // for each legal move, calculate the continuation, replace the best move and best pv if needed
-    for legal_move in MoveGen::new_legal(board) {
+    for legal_move in get_ordered_moves(board, false) {
         let (alpha, beta) = match side_to_move {
             White => (best_score, i32::MAX),
             Black => (i32::MIN, best_score),
@@ -158,7 +179,7 @@ fn search_children(
     // WHITE is maximizing player
     if board.side_to_move() == White {
         let mut score = i32::MIN;
-        for legal_move in MoveGen::new_legal(board) {
+        for legal_move in get_ordered_moves(board, false) {
             let (pos_eval, line) = minimax(
                 SearchQuery {
                     board: &board.make_move_new(legal_move),
@@ -184,7 +205,7 @@ fn search_children(
     } else {
         // BLACK is minimizing player
         let mut score = i32::MAX;
-        for legal_move in MoveGen::new_legal(board) {
+        for legal_move in get_ordered_moves(board, false) {
             let (pos_eval, line) = minimax(
                 SearchQuery {
                     board: &board.make_move_new(legal_move),
@@ -234,20 +255,11 @@ fn quiescence_search(
         }
         beta = beta.min(best_eval);
     }
-    // legal moves filtered to moves that capture a piece
-    let mut capture_moves: Vec<_> = MoveGen::new_legal(board)
-        .filter_map(|mv| {
-            let victim = board.piece_on(mv.get_dest())?;
-            let attacker = board.piece_on(mv.get_source())?;
-            Some((mv, victim, attacker))
-        })
-        .collect();
-    // sorted by most valuable victim and least valuable attacker
-    capture_moves
-        .sort_by_key(|&(_, victim, attacker)| (-piece_value(victim), piece_value(attacker)));
+
+    let capture_moves = get_ordered_moves(board, true);
 
     // quiescence search recurse with alpha-beta pruning
-    for (mv, _, _) in capture_moves {
+    for mv in capture_moves {
         let eval = quiescence_search(&board.make_move_new(mv), eval_type, alpha, beta, nodes);
         if side == White {
             best_eval = best_eval.max(eval);
