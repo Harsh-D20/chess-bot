@@ -9,13 +9,14 @@ use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IteratorRandom};
 
 /// Every evaluation the engine has. Tests of properties that must hold for any evaluation
 /// (color symmetry, agreement with the reference search, finding mates) loop over this list.
-pub const EVALUATIONS: [Evaluation; 1] = [Evaluation::Material];
+pub const EVALUATIONS: [Evaluation; 2] = [Evaluation::Material, Evaluation::MaterialPST];
 
 /// A name for test failure messages. The match has no `_` arm, so adding a variant to
 /// `Evaluation` stops the tests compiling until it's named here: add it to `EVALUATIONS` too.
 pub fn name(eval: Evaluation) -> &'static str {
     match eval {
         Evaluation::Material => "material",
+        Evaluation::MaterialPST => "material + piece-square tables",
     }
 }
 

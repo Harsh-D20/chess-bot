@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## Unreleased
+
+### Features
+
+* **eval:** add `Evaluation::MaterialPST`: material plus a piece-square table bonus for each piece, from Sunfish's tables (GPL-3.0, unchanged, in the new private module `piece_square_tables`), with Black's squares mirrored onto White's side; quiet moves no longer all score 0, so the engine opens 1.e4 instead of 1.a3, answers 1.e4 with 1…Nc6 instead of 1…a5, and plays Bg5 in the Italian instead of a3
+* **eval:** kings read an endgame table, which rewards the centre, once fewer than 6 knights, bishops, rooks and queens are left (`PST_PIECE_COUNT_THRESHOLD`); pawns and kings don't count, so king and pawn endings and rook endings use it
+* **uci, tui:** both binaries play with `MaterialPST`
+
+### Bug Fixes
+
+* **tui:** print the final position when the game ends in checkmate or stalemate; before, the loop checked for the end before printing, so the program exited without showing the mating move
+
+### Miscellaneous Chores
+
+* **search, uci:** lower `DEFAULT_DEPTH` and `MAX_DEPTH` from 7 to 6: with `MaterialPST`, quiet moves rarely tie, so fewer of them cut off, and depth 7 takes up to 8.1s on the Italian (58.4M positions, against 8.1M and 0.97s with `Material`); depth 6 takes 1.85s on the Italian, the slowest of the positions timed
+
+### Tests
+
+* **eval:** run the tests that hold for every evaluation (agreement with the reference search, color symmetry, finding mates) for `MaterialPST` too; check that the tables cancel out in the starting position, are read from each piece's own side whichever side is to move, that each piece reads its own table, that material and tables add up, and that kings switch tables between 6 and 5 minor and major pieces without counting the pawns
+
+### Documentation
+
+* document the evaluation functions, the king table switch, and the tables' source and layout
+* update `CLAUDE.md`: the piece-square tables and how they're read, the king table switch and its limits, timings and reference node counts with `MaterialPST`, why quiet moves now change scores in quiescence, and the odd and even depth effect
+* add `README.md`: what the engine is, how to run it in a chess GUI or in the terminal, and what's planned
+
 ## 0.3.0 (2026-12-16)
 
 ### Features

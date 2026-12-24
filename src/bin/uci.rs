@@ -8,13 +8,13 @@ use chess_bot::{
 use std::io;
 
 /// The evaluation the engine searches with.
-const EVAL_TYPE: Evaluation = Evaluation::Material;
+const EVAL_TYPE: Evaluation = Evaluation::MaterialPST;
 
 /// How the engine chooses its moves.
 const HEURISTIC: Heuristic = Heuristic::Search(EVAL_TYPE);
 
 /// The deepest search `go depth N` can ask for; deeper requests are capped.
-const MAX_DEPTH: u32 = 7;
+const MAX_DEPTH: u32 = 6;
 const _: () = assert!(MAX_DEPTH <= MAX_PLY);
 
 /// Builds the board for a `position` command from the tokens after `position`: `startpos` or

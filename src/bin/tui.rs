@@ -20,7 +20,7 @@ fn print_board(board: Board) {
 fn make_engine_move(game: &mut Game) {
     if let Some(result) = pick_move(
         &game.current_position(),
-        Search(Evaluation::Material),
+        Search(Evaluation::MaterialPST),
         DEFAULT_DEPTH,
     ) {
         game.make_move(result.best_move);
@@ -29,8 +29,12 @@ fn make_engine_move(game: &mut Game) {
 
 fn main() -> io::Result<()> {
     let mut game = Game::new();
-    while game.result().is_none() {
+    loop {
+        // Print before checking for the end, so the final position is shown too.
         print_board(game.current_position());
+        if game.result().is_some() {
+            break;
+        }
         io::stdout().flush()?;
 
         let mut line = String::new();
