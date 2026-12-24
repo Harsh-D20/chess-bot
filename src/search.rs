@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use chess::{
     Board,
     BoardStatus::{Checkmate, Ongoing, Stalemate},
@@ -46,6 +48,16 @@ pub struct SearchResult {
     pub pv: Vec<ChessMove>,
 }
 
+/// The key `get_ordered_moves` sorts moves by, ascending. Capture gets sorted before Quiet
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MoveOrderKey {
+    /// MVV-LVA: the most valuable victim first (`victim` is in `Reverse`), then the least
+    /// valuable attacker. Both are `piece_value`s.
+    Capture { victim: Reverse<i32>, attacker: i32 },
+    /// Every quiet move ties, so the stable sort keeps them in generation order.
+    Quiet,
+}
+
 /// Returns `true` if `mv` on `board` is an en-passant move, `false` if not.
 fn is_en_passant(board: &Board, mv: ChessMove) -> bool {
     board.en_passant() == Some(mv.get_dest().ubackward(board.side_to_move()))
@@ -62,15 +74,18 @@ fn captured_piece(board: &Board, mv: ChessMove) -> Option<Piece> {
 /// Maps a `mv` to an MVV-LVA (Most Valuable Victim, Least Valuable Attacker) key that can
 /// be used to sort moves. This move order will place captures before quiet moves, maintaining
 /// generation order for quiet moves.
-fn move_order(board: &Board, mv: ChessMove) -> (bool, i32, i32) {
+fn move_order(board: &Board, mv: ChessMove) -> MoveOrderKey {
     match captured_piece(board, mv) {
         Some(victim) => {
             let attacker = board
                 .piece_on(mv.get_source())
                 .expect("a legal move must move a piece");
-            (false, -piece_value(victim), piece_value(attacker))
+            MoveOrderKey::Capture {
+                victim: Reverse(piece_value(victim)),
+                attacker: piece_value(attacker),
+            }
         }
-        None => (true, 0, 0),
+        None => MoveOrderKey::Quiet,
     }
 }
 
