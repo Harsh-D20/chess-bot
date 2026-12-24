@@ -6,27 +6,39 @@ All notable changes to this project will be documented in this file. See [Conven
 
 ### Features
 
-* **eval:** add `Evaluation::MaterialPST`: material plus a piece-square table bonus for each piece, from Sunfish's tables (GPL-3.0, unchanged, in the new private module `piece_square_tables`), with Black's squares mirrored onto White's side; quiet moves no longer all score 0, so the engine opens 1.e4 instead of 1.a3, answers 1.e4 with 1…Nc6 instead of 1…a5, and plays Bg5 in the Italian instead of a3
-* **eval:** kings read an endgame table, which rewards the centre, once fewer than 6 knights, bishops, rooks and queens are left (`PST_PIECE_COUNT_THRESHOLD`); pawns and kings don't count, so king and pawn endings and rook endings use it
-* **uci, tui:** both binaries play with `MaterialPST`
+* **eval:** add `Evaluation::MaterialPST`: material plus a piece-square table bonus for each piece, from Sunfish's tables (GPL-3.0, unchanged, in the new private module `piece_square_tables`), with Black's squares mirrored onto White's side; quiet moves no longer all score 0, so the engine opens 1.e4 instead of 1.a3, answers 1.e4 with 1…Nc6 instead of 1…a5, and plays Bg5 in the Italian instead of a3 ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f))
+* **eval:** kings read an endgame table, which rewards the centre, once fewer than 6 knights, bishops, rooks and queens are left (`PST_PIECE_COUNT_THRESHOLD`); pawns and kings don't count, so king and pawn endings and rook endings use it ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f))
+* **uci, tui:** both binaries play with `MaterialPST` ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f))
+* **search:** order quiet moves by their gain, how much the move raises the mover's material plus piece-square table value, so promotions come first among them; no score changed on 300 random positions at depths 1–3, and every changed best move was a tie; with `MaterialPST`, depth 7 searches 8% as many positions from the start and after 1.e4, 15% in the Italian (58.4M → 8.5M, 8.3s → 1.3s) and 32% in the sharpest position of a logged game, while Kiwipete, whose captures already ordered it well, searches 8% more; with `Material`, the engine plays d2d4 instead of a2a3 among its tied moves ([de97600](https://github.com/Harsh-D20/chess-bot/commit/de97600497fb69c1aa070228fdd557ac3143d5a8))
 
 ### Bug Fixes
 
-* **tui:** print the final position when the game ends in checkmate or stalemate; before, the loop checked for the end before printing, so the program exited without showing the mating move
+* **tui:** print the final position when the game ends in checkmate or stalemate; before, the loop checked for the end before printing, so the program exited without showing the mating move ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f))
+
+### Performance Improvements
+
+* **search:** sort moves with `sort_by_cached_key`, which computes each move's key once instead of on every comparison; now that a quiet move's key needs a piece lookup and two table lookups, depth-7 searches take 26–32% less time (the Italian with `MaterialPST`: 1.32s against 1.80s) ([de97600](https://github.com/Harsh-D20/chess-bot/commit/de97600497fb69c1aa070228fdd557ac3143d5a8))
 
 ### Miscellaneous Chores
 
-* **search, uci:** lower `DEFAULT_DEPTH` and `MAX_DEPTH` from 7 to 6: with `MaterialPST`, quiet moves rarely tie, so fewer of them cut off, and depth 7 takes up to 8.1s on the Italian (58.4M positions, against 8.1M and 0.97s with `Material`); depth 6 takes 1.85s on the Italian, the slowest of the positions timed
+* **search, uci:** lower `DEFAULT_DEPTH` and `MAX_DEPTH` from 7 to 6: with `MaterialPST`, quiet moves rarely tie, so fewer of them cut off, and depth 7 takes up to 8.1s on the Italian (58.4M positions, against 8.1M and 0.97s with `Material`); depth 6 takes 1.85s on the Italian, the slowest of the positions timed ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then raise them back to 7 once quiet moves are ordered: depth 7 takes 1.32s on the Italian, the slowest of the positions timed
+
+### Code Refactoring
+
+* **search:** key the move ordering with the `MoveOrderKey` enum instead of a `(bool, i32, i32)` tuple: its derived `Ord` puts `Capture` before `Quiet` by declaration order, and `Reverse` replaces the negated victim value; results and node counts are identical ([1a9015d](https://github.com/Harsh-D20/chess-bot/commit/1a9015dcd0fa2862783b2bdc921658fd36440fb4))
+* **eval:** move the table lookup out of `positioning_score` into `piece_square_value`, from the piece's owner's point of view, so the move ordering can share it; results and node counts are identical ([6e0c679](https://github.com/Harsh-D20/chess-bot/commit/6e0c67967371308080737663a4a2f79b5e6fdaca))
 
 ### Tests
 
-* **eval:** run the tests that hold for every evaluation (agreement with the reference search, color symmetry, finding mates) for `MaterialPST` too; check that the tables cancel out in the starting position, are read from each piece's own side whichever side is to move, that each piece reads its own table, that material and tables add up, and that kings switch tables between 6 and 5 minor and major pieces without counting the pawns
+* **eval:** run the tests that hold for every evaluation (agreement with the reference search, color symmetry, finding mates) for `MaterialPST` too; check that the tables cancel out in the starting position, are read from each piece's own side whichever side is to move, that each piece reads its own table, that material and tables add up, and that kings switch tables between 6 and 5 minor and major pieces without counting the pawns ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f))
+* **eval:** check that `piece_square_value` gives a Black piece the value of its mirrored square, for every piece and square with both king tables ([6e0c679](https://github.com/Harsh-D20/chess-bot/commit/6e0c67967371308080737663a4a2f79b5e6fdaca))
+* **search:** check the ordered move list: the biggest gain first in the starting position, for White and for Black; quiet promotions first among quiet moves; and captures before quiet moves ([de97600](https://github.com/Harsh-D20/chess-bot/commit/de97600497fb69c1aa070228fdd557ac3143d5a8))
 
 ### Documentation
 
-* document the evaluation functions, the king table switch, and the tables' source and layout
-* update `CLAUDE.md`: the piece-square tables and how they're read, the king table switch and its limits, timings and reference node counts with `MaterialPST`, why quiet moves now change scores in quiescence, and the odd and even depth effect
-* add `README.md`: what the engine is, how to run it in a chess GUI or in the terminal, and what's planned
+* document the evaluation functions, the king table switch, and the tables' source and layout ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then `MoveOrderKey`, `move_order`, `get_ordered_moves` and `piece_square_value` ([1a9015d](https://github.com/Harsh-D20/chess-bot/commit/1a9015dcd0fa2862783b2bdc921658fd36440fb4), [6e0c679](https://github.com/Harsh-D20/chess-bot/commit/6e0c67967371308080737663a4a2f79b5e6fdaca), [de97600](https://github.com/Harsh-D20/chess-bot/commit/de97600497fb69c1aa070228fdd557ac3143d5a8))
+* update `CLAUDE.md`: the piece-square tables and how they're read, the king table switch and its limits, timings and reference node counts with `MaterialPST`, why quiet moves now change scores in quiescence, and the odd and even depth effect ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then the quiet-move ordering: the move order key and the gain, the rejected gain without material, `sort_by_cached_key`, timings at depths 7 and 8, new reference node counts for both evaluations, and the ordering tests
+* add `README.md`: what the engine is, how to run it in a chess GUI or in the terminal, and what's planned ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then update it for depth 7 and the quiet-move ordering
 
 ## 0.3.0 (2026-12-16)
 
