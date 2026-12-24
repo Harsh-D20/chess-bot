@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-## Unreleased
+## 0.4.0 (2026-12-24)
 
 ### Features
 
@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file. See [Conven
 
 ### Miscellaneous Chores
 
-* **search, uci:** lower `DEFAULT_DEPTH` and `MAX_DEPTH` from 7 to 6: with `MaterialPST`, quiet moves rarely tie, so fewer of them cut off, and depth 7 takes up to 8.1s on the Italian (58.4M positions, against 8.1M and 0.97s with `Material`); depth 6 takes 1.85s on the Italian, the slowest of the positions timed ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then raise them back to 7 once quiet moves are ordered: depth 7 takes 1.32s on the Italian, the slowest of the positions timed
+* **search, uci:** lower `DEFAULT_DEPTH` and `MAX_DEPTH` from 7 to 6: with `MaterialPST`, quiet moves rarely tie, so fewer of them cut off, and depth 7 takes up to 8.1s on the Italian (58.4M positions, against 8.1M and 0.97s with `Material`); depth 6 takes 1.85s on the Italian, the slowest of the positions timed ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then raise them back to 7 once quiet moves are ordered: depth 7 takes 1.32s on the Italian, the slowest of the positions timed ([7174f1e](https://github.com/Harsh-D20/chess-bot/commit/7174f1e83c198cc8aa7198d991bd00e53de5000a))
 
 ### Code Refactoring
 
@@ -37,8 +37,8 @@ All notable changes to this project will be documented in this file. See [Conven
 ### Documentation
 
 * document the evaluation functions, the king table switch, and the tables' source and layout ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then `MoveOrderKey`, `move_order`, `get_ordered_moves` and `piece_square_value` ([1a9015d](https://github.com/Harsh-D20/chess-bot/commit/1a9015dcd0fa2862783b2bdc921658fd36440fb4), [6e0c679](https://github.com/Harsh-D20/chess-bot/commit/6e0c67967371308080737663a4a2f79b5e6fdaca), [de97600](https://github.com/Harsh-D20/chess-bot/commit/de97600497fb69c1aa070228fdd557ac3143d5a8))
-* update `CLAUDE.md`: the piece-square tables and how they're read, the king table switch and its limits, timings and reference node counts with `MaterialPST`, why quiet moves now change scores in quiescence, and the odd and even depth effect ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then the quiet-move ordering: the move order key and the gain, the rejected gain without material, `sort_by_cached_key`, timings at depths 7 and 8, new reference node counts for both evaluations, and the ordering tests
-* add `README.md`: what the engine is, how to run it in a chess GUI or in the terminal, and what's planned ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then update it for depth 7 and the quiet-move ordering
+* update `CLAUDE.md`: the piece-square tables and how they're read, the king table switch and its limits, timings and reference node counts with `MaterialPST`, why quiet moves now change scores in quiescence, and the odd and even depth effect ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then the quiet-move ordering: the move order key and the gain, the rejected gain without material, `sort_by_cached_key`, timings at depths 7 and 8, new reference node counts for both evaluations, and the ordering tests ([7174f1e](https://github.com/Harsh-D20/chess-bot/commit/7174f1e83c198cc8aa7198d991bd00e53de5000a))
+* add `README.md`: what the engine is, how to run it in a chess GUI or in the terminal, and what's planned ([84cf2a1](https://github.com/Harsh-D20/chess-bot/commit/84cf2a11075beff4060c4cf9321ecc556c8a095f)); then update it for depth 7 and the quiet-move ordering ([7174f1e](https://github.com/Harsh-D20/chess-bot/commit/7174f1e83c198cc8aa7198d991bd00e53de5000a))
 
 ## 0.3.0 (2026-12-16)
 
