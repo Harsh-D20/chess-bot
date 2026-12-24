@@ -8,7 +8,7 @@ use chess::{
     MoveGen, Piece,
 };
 
-use crate::eval::{Evaluation, piece_value};
+use crate::eval::{Evaluation, piece_square_value, piece_value};
 
 /// The search depth in plies when the caller doesn't ask for one.
 pub const DEFAULT_DEPTH: u32 = 6;
@@ -54,8 +54,8 @@ enum MoveOrderKey {
     /// MVV-LVA: the most valuable victim first (`victim` is in `Reverse`), then the least
     /// valuable attacker. Both are `piece_value`s.
     Capture { victim: Reverse<i32>, attacker: i32 },
-    /// Every quiet move ties, so the stable sort keeps them in generation order.
-    Quiet,
+    /// The biggest `gain` first (`Reverse`).
+    Quiet { gain: Reverse<i32> },
 }
 
 /// Returns `true` if `mv` on `board` is an en-passant move, `false` if not.
@@ -71,9 +71,9 @@ fn captured_piece(board: &Board, mv: ChessMove) -> Option<Piece> {
         .or_else(|| is_en_passant(board, mv).then_some(Piece::Pawn))
 }
 
-/// Maps a `mv` to an MVV-LVA (Most Valuable Victim, Least Valuable Attacker) key that can
-/// be used to sort moves. This move order will place captures before quiet moves, maintaining
-/// generation order for quiet moves.
+/// Returns the key `get_ordered_moves` sorts `mv` by. Captures come first, by MVV-LVA (Most
+/// Valuable Victim, Least Valuable Attacker), then quiet moves, by their gain: how much the move
+/// raises the mover's material plus piece-square table value.
 fn move_order(board: &Board, mv: ChessMove) -> MoveOrderKey {
     match captured_piece(board, mv) {
         Some(victim) => {
@@ -85,19 +85,30 @@ fn move_order(board: &Board, mv: ChessMove) -> MoveOrderKey {
                 attacker: piece_value(attacker),
             }
         }
-        None => MoveOrderKey::Quiet,
+        None => {
+            let src_piece = board
+                .piece_on(mv.get_source())
+                .expect("a legal move must move a piece");
+            let dst_piece = mv.get_promotion().unwrap_or(src_piece);
+            let value = |piece, square| {
+                piece_value(piece) + piece_square_value(board, piece, board.side_to_move(), square)
+            };
+            MoveOrderKey::Quiet {
+                gain: Reverse(value(dst_piece, mv.get_dest()) - value(src_piece, mv.get_source())),
+            }
+        }
     }
 }
 
-/// Returns a Vec of all legal moves on `board` filtering for captures only if `captures_only`,
-/// sorted by MVV-LVA (Most Valuable Victim, Least Valuable Attacker).
+/// Returns the legal moves on `board`, only the captures if `captures_only`, sorted by
+/// captures first, then quiet moves.
 fn get_ordered_moves(board: &Board, captures_only: bool) -> Vec<ChessMove> {
     let mut legal_moves = MoveGen::new_legal(board)
         // if captures_only = false, then short-circuit will keep all moves
         // if captures_only = true, then second condition (captured_piece is Some) will be checked
         .filter(|&mv| !captures_only || captured_piece(board, mv).is_some())
         .collect::<Vec<_>>();
-    legal_moves.sort_by_key(|&mv| move_order(board, mv));
+    legal_moves.sort_by_cached_key(|&mv| move_order(board, mv));
     legal_moves
 }
 
@@ -574,6 +585,52 @@ mod tests {
         let b = board("4k3/8/8/3pP3/2N5/8/8/4K3 w - d6 0 1");
         let en_passant: ChessMove = "e5d6".parse().expect("valid UCI move");
         assert_eq!(get_ordered_moves(&b, true), [en_passant]);
+    }
+
+    /// Parses UCI moves.
+    fn moves(uci: &[&str]) -> Vec<ChessMove> {
+        uci.iter()
+            .map(|mv| mv.parse().expect("valid UCI move"))
+            .collect()
+    }
+
+    /// Score tests can't see move order, since it never changes a score, so these check the
+    /// ordered move list itself. In the starting position the two biggest gains are d2d4 (+46)
+    /// and e2e4 (+42).
+    #[test]
+    fn quiet_moves_with_the_biggest_gain_come_first() {
+        let ordered = get_ordered_moves(&Board::default(), false);
+        assert_eq!(ordered[..2], moves(&["d2d4", "e2e4"]));
+    }
+
+    /// The gain is from the mover's side, with no sign flip for Black, so Black's order mirrors
+    /// White's. A gain negated for Black would put Black's worst quiet moves first.
+    #[test]
+    fn black_orders_quiet_moves_by_its_own_gain() {
+        let b = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1");
+        let ordered = get_ordered_moves(&b, false);
+        assert_eq!(ordered[..2], moves(&["d7d5", "e7e5"]));
+    }
+
+    /// A promotion's gain includes the material it wins. On table values alone, e7e8q gains -33
+    /// (the queen gets 69 on e8, the pawn 102 on e7) and sorts after every king move here.
+    #[test]
+    fn quiet_promotions_come_first_among_quiet_moves() {
+        let b = board("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1");
+        let ordered = get_ordered_moves(&b, false);
+        assert_eq!(ordered[0], moves(&["e7e8q"])[0]);
+        assert!(
+            ordered[..4].iter().all(|mv| mv.get_promotion().is_some()),
+            "{ordered:?}"
+        );
+    }
+
+    /// The capture Kxf2 comes before the promotion, though the promotion's gain is bigger.
+    #[test]
+    fn captures_come_before_quiet_moves() {
+        let b = board("8/4P1k1/8/8/8/8/5n2/4K3 w - - 0 1");
+        let ordered = get_ordered_moves(&b, false);
+        assert_eq!(ordered[..2], moves(&["e1f2", "e7e8q"]));
     }
 
     #[test]
