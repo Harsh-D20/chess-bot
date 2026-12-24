@@ -1,4 +1,4 @@
-use chess::{ALL_PIECES, Board, Color, Piece};
+use chess::{ALL_PIECES, Board, Color, Piece, Square};
 
 use crate::piece_square_tables::{
     BISHOP_TABLE, KING_TABLE_END, KING_TABLE_MID, KNIGHT_TABLE, PAWN_TABLE, QUEEN_TABLE, ROOK_TABLE,
@@ -53,38 +53,43 @@ fn minor_and_major_pieces(board: &Board) -> u32 {
     (*board.combined() & !*board.pieces(Piece::Pawn) & !*board.pieces(Piece::King)).popcnt()
 }
 
+/// Returns the piece-square table value of `color`'s `piece` on `square`, from that piece's
+/// owner's point of view: a bigger value is better for `color`, whichever color it is.
+#[must_use]
+pub(crate) fn piece_square_value(board: &Board, piece: Piece, color: Color, square: Square) -> i32 {
+    let rank = square.get_rank().to_index();
+    // The tables are laid out from White's side, so White reads row `7 - rank`
+    // and Black reads row `rank`. Columns do not change since the files are not
+    // side-dependent.
+    let rank_idx = if color == Color::White {
+        7 - rank
+    } else {
+        rank
+    };
+    let file_idx = square.get_file().to_index();
+    match piece {
+        Piece::Pawn => PAWN_TABLE[rank_idx][file_idx],
+        Piece::Knight => KNIGHT_TABLE[rank_idx][file_idx],
+        Piece::Bishop => BISHOP_TABLE[rank_idx][file_idx],
+        Piece::Rook => ROOK_TABLE[rank_idx][file_idx],
+        Piece::Queen => QUEEN_TABLE[rank_idx][file_idx],
+        Piece::King => {
+            // Kings use middlegame table while at least `PST_PIECE_COUNT_THRESHOLD`
+            // minor and major pieces are left, and endgame table after.
+            if minor_and_major_pieces(board) >= PST_PIECE_COUNT_THRESHOLD {
+                KING_TABLE_MID[rank_idx][file_idx]
+            } else {
+                KING_TABLE_END[rank_idx][file_idx]
+            }
+        }
+    }
+}
+
 /// Sums the piece-square table values of `color`'s pieces of kind `piece`.
 fn positioning_score(board: &Board, piece: Piece, color: Color) -> i32 {
     (board.pieces(piece) & board.color_combined(color))
-        .map(|sq| {
-            let rank = sq.get_rank().to_index();
-            // The tables are laid out from White's side, so White reads row `7 - rank`
-            // and Black reads row `rank`. Columns do not change since the files are not
-            // side-dependent
-            let rank_idx = if color == Color::White {
-                7 - rank
-            } else {
-                rank
-            };
-            let file_idx = sq.get_file().to_index();
-            match piece {
-                Piece::Pawn => PAWN_TABLE[rank_idx][file_idx],
-                Piece::Knight => KNIGHT_TABLE[rank_idx][file_idx],
-                Piece::Bishop => BISHOP_TABLE[rank_idx][file_idx],
-                Piece::Rook => ROOK_TABLE[rank_idx][file_idx],
-                Piece::Queen => QUEEN_TABLE[rank_idx][file_idx],
-                Piece::King => {
-                    // Kings use middlegame table while at least `PST_PIECE_COUNT_THRESHOLD`
-                    // minor and major pieces, and endgame table after.
-                    if minor_and_major_pieces(board) >= PST_PIECE_COUNT_THRESHOLD {
-                        KING_TABLE_MID[rank_idx][file_idx]
-                    } else {
-                        KING_TABLE_END[rank_idx][file_idx]
-                    }
-                }
-            }
-        })
-        .sum::<i32>()
+        .map(|sq| piece_square_value(board, piece, color, sq))
+        .sum()
 }
 
 /// White's piece-square table score minus Black's, in centipawns.
@@ -100,6 +105,7 @@ fn pst_eval(board: &Board) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chess::{ALL_SQUARES, Rank};
 
     fn board(fen: &str) -> Board {
         fen.parse().expect("valid FEN")
@@ -219,5 +225,36 @@ mod tests {
     fn material_and_piece_square_tables_add_up() {
         let b = board("4k3/8/8/8/8/5N2/8/4K3 w - - 0 1");
         assert_eq!(Evaluation::MaterialPST.evaluate(&b), 300 + 15);
+    }
+
+    /// `piece_square_value` is from the piece's owner's point of view, so a Black piece gets the
+    /// value of its square mirrored onto White's side: same file, rank flipped. Move ordering
+    /// relies on this. The knight on f3 and f6 pins the orientation, since reading both colors
+    /// upside down would pass the mirror check. The loop covers every piece and square, with the
+    /// middlegame king table (the starting position) and the endgame one (bare kings).
+    #[test]
+    fn black_reads_the_mirrored_square() {
+        let start = Board::default();
+        assert_eq!(
+            piece_square_value(&start, Piece::Knight, Color::White, Square::F3),
+            KNIGHT_TABLE[5][5]
+        );
+        assert_eq!(
+            piece_square_value(&start, Piece::Knight, Color::Black, Square::F6),
+            KNIGHT_TABLE[5][5]
+        );
+        for b in [start, board("4k3/8/8/8/8/8/8/4K3 w - - 0 1")] {
+            for piece in ALL_PIECES {
+                for sq in ALL_SQUARES {
+                    let flipped = Rank::from_index(7 - sq.get_rank().to_index());
+                    let mirrored = Square::make_square(flipped, sq.get_file());
+                    assert_eq!(
+                        piece_square_value(&b, piece, Color::Black, sq),
+                        piece_square_value(&b, piece, Color::White, mirrored),
+                        "{piece:?} on {sq}"
+                    );
+                }
+            }
+        }
     }
 }
